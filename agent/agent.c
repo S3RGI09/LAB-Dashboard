@@ -78,7 +78,10 @@ static int json_field(const char *json,const char *key,char *out,size_t cap){
     while(*p&&*p!='"'&&n+1<cap){if(*p=='\\'&&p[1])p++;out[n++]=*p++;}out[n]='\0';return (*p=='"')?0:-1;
 }
 static int expect_ack(int fd,const char *expected,char *response,size_t cap){
-    if(receive_line(fd,response,cap)!=0)return -1;char needle[80];snprintf(needle,sizeof(needle),"\"type\":\"%s\"",expected);return strstr(response,needle)?0:-1;
+    if(receive_line(fd,response,cap)!=0)return -1;
+    char needle[80];
+    snprintf(needle,sizeof(needle),"\"type\":\"%s\"",expected);
+    return strstr(response,needle)?0:-1;
 }
 static void json_escape(const char *in,char *out,size_t cap){
     size_t n=0;for(;*in&&n+2<cap;in++){unsigned char c=(unsigned char)*in;if(c=='"'||c=='\\'){out[n++]='\\';out[n++]=(char)c;}else if(c=='\n'){out[n++]='\\';out[n++]='n';}else if(c=='\r'){out[n++]='\\';out[n++]='r';}else if(c>=32){out[n++]=(char)c;}}out[n]='\0';
