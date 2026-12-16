@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
+#include <ifaddrs.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -71,8 +72,30 @@ static int expect_ack(int fd,const char *expected,char *response,size_t cap){
 static void json_escape(const char *in,char *out,size_t cap){
     size_t n=0;for(;*in&&n+2<cap;in++){unsigned char c=(unsigned char)*in;if(c=='"'||c=='\\'){out[n++]='\\';out[n++]=(char)c;}else if(c=='\n'){out[n++]='\\';out[n++]='n';}else if(c=='\r'){out[n++]='\\';out[n++]='r';}else if(c>=32){out[n++]=(char)c;}}out[n]='\0';
 }
-static int run_diagnostic(const char *action,char *out,size_t cap){
+static int valid_target(const char *s) {
+ size_t n=strlen(s); if(!n||n>253)return 0;
+ for(size_t i=0;i<n;i++){unsigned char c=(unsigned char)s[i];if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='.'||c=='-'))return 0;}return 1;
+}
+static int run_network_tool(const char *action,const char *target,char *out,size_t cap){
+ if(!valid_target(target)){snprintf(out,cap,"Enter a valid hostname or IPv4 address.");return -1;}
+ struct addrinfo hints={0},*res=NULL;hints.ai_family=AF_INET;
+ if(getaddrinfo(target,NULL,&hints,&res)!=0){snprintf(out,cap,"Could not resolve %s.",target);return -1;}
+ char ip[INET_ADDRSTRLEN]="unknown";if(res)inet_ntop(AF_INET,&((struct sockaddr_in*)res->ai_addr)->sin_addr,ip,sizeof(ip));if(res)freeaddrinfo(res);
+ char cmd[512];if(strcmp(action,"ping")==0)snprintf(cmd,sizeof(cmd),"ping -n -c 4 -W 2 -- %s 2>&1",target);else snprintf(cmd,sizeof(cmd),"traceroute -n -m 12 -w 1 -q 1 -- %s 2>&1",target);
+ FILE *p=popen(cmd,"r");if(!p){snprintf(out,cap,"Could not start network tool. Install ping or traceroute.");return -1;}
+ size_t used=(size_t)snprintf(out,cap,"TARGET  %s (%s)\nTEST    %s\n\n",target,ip,action);char line[256];
+ while(used+2<cap&&fgets(line,sizeof(line),p)){size_t n=strlen(line);if(n>cap-used-1)n=cap-used-1;memcpy(out+used,line,n);used+=n;out[used]=0;} (void)pclose(p);return 0;
+}
+
+static int run_diagnostic(const char *action,const char *target,char *out,size_t cap){
     if(cap==0)return -1;out[0]=0;
+    if(strcmp(action,"ping")==0 || strcmp(action,"traceroute")==0) return run_network_tool(action,target,out,cap);
+    if(strcmp(action,"network")==0){
+        struct ifaddrs *ifs=NULL;size_t used=0;snprintf(out,cap,"NETWORK INTERFACES\n");used=strlen(out);
+        if(getifaddrs(&ifs)==0){for(struct ifaddrs *it=ifs;it&&used+128<cap;it=it->ifa_next){if(!it->ifa_addr||it->ifa_addr->sa_family!=AF_INET)continue;char ip[INET_ADDRSTRLEN]="—";inet_ntop(AF_INET,&((struct sockaddr_in*)it->ifa_addr)->sin_addr,ip,sizeof(ip));int n=snprintf(out+used,cap-used,"%s  %s  %s\n",it->ifa_name,ip,(it->ifa_flags&IFF_UP)?"UP":"DOWN");if(n>0)used+=strlen(out+used);}freeifaddrs(ifs);}
+        FILE *f=fopen("/etc/resolv.conf","r");if(f){char line[256];used+=snprintf(out+used,used<cap?cap-used:0,"\nDNS SERVERS\n");while(fgets(line,sizeof(line),f)&&used+128<cap){if(strncmp(line,"nameserver",10)==0){int n=snprintf(out+used,cap-used,"%s",line);if(n>0)used+=strlen(out+used);}}fclose(f);}return 0;
+    }
+    if(strcmp(action,"neighbors")==0){FILE *f=fopen("/proc/net/arp","r");if(!f)return -1;size_t used=0;char line[256];fgets(line,sizeof(line),f);snprintf(out,cap,"LAN NEIGHBOR CACHE\n");used=strlen(out);while(fgets(line,sizeof(line),f)&&used+128<cap){char ip[64],hw[64],mask[64],dev[64];unsigned type=0,flags=0;if(sscanf(line,"%63s %x %x %63s %63s %63s",ip,&type,&flags,hw,mask,dev)==6){int n=snprintf(out+used,cap-used,"%s  %s  %s\n",ip,hw,dev);if(n>0)used+=strlen(out+used);}}fclose(f);return 0;}
     if(strcmp(action,"status")==0){struct utsname u;char host[256]="unknown";if(uname(&u)!=0)return -1;(void)gethostname(host,sizeof(host)-1);snprintf(out,cap,"Host: %s\nSystem: %s %s\nArchitecture: %s",host,u.sysname,u.release,u.machine);return 0;}
     if(strcmp(action,"uptime")==0){FILE *f=fopen("/proc/uptime","r");double sec=0;if(!f)return -1;if(fscanf(f,"%lf",&sec)!=1){fclose(f);return -1;}fclose(f);snprintf(out,cap,"Uptime: %.0f seconds (%.1f hours)",sec,sec/3600.0);return 0;}
     if(strcmp(action,"memory")==0){FILE *f=fopen("/proc/meminfo","r");if(!f)return -1;char line[256];unsigned long total=0,available=0;while(fgets(line,sizeof(line),f)){if(sscanf(line,"MemTotal: %lu kB",&total)==1)continue;if(sscanf(line,"MemAvailable: %lu kB",&available)==1)continue;}fclose(f);if(!total)return -1;snprintf(out,cap,"Memory total: %lu MiB\nAvailable: %lu MiB\nUsed: %lu MiB",total/1024,available/1024,(total-available)/1024);return 0;}
@@ -114,9 +137,10 @@ int main(void){
         printf("Registered successfully as %s\n",id);
         while(running){for(int i=0;i<HEARTBEAT_INTERVAL&&running;i++)sleep(1);if(!running)break;
             if(send_heartbeat(fd,id,token)!=0||expect_ack(fd,"HEARTBEAT_ACK",response,sizeof(response))!=0)break;
-            char action[64],request[96],output[2048];
+            char action[64],request[96],target[256]="",output[2048];
             if(json_field(response,"action",action,sizeof(action))==0&&json_field(response,"request_id",request,sizeof(request))==0){
-                if(run_diagnostic(action,output,sizeof(output))!=0&&!*output)snprintf(output,sizeof(output),"Diagnostic failed: %s",action);
+                (void)json_field(response,"target",target,sizeof(target));
+                if(run_diagnostic(action,target,output,sizeof(output))!=0&&!*output)snprintf(output,sizeof(output),"Diagnostic failed: %s",action);
                 if(send_result(fd,id,token,request,output)!=0)break;
             }
         }
