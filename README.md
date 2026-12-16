@@ -1,90 +1,168 @@
-# LAB Control Center v0.6.0
+# LAB Dashboard
 
-A lightweight LAN agent inventory and diagnostics lab written in Go and C. Designed to be simple to build, run, and understand.
+**A local-network Linux agent inventory, telemetry and diagnostics dashboard.**
+
+LAB Dashboard is an educational systems-monitoring project built with Go, C, SQLite and a Bash launcher. It discovers agents on a trusted IPv4 LAN, maintains a device inventory, stores resource metrics and exposes a browser-based dashboard for predefined diagnostics.
+
+![Go](https://img.shields.io/badge/Go-1.23%2B-00ADD8?logo=go&logoColor=white)
+![C](https://img.shields.io/badge/C-Agent-00599C?logo=c&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
+![License](https://img.shields.io/badge/license-see%20LICENSE-blue)
+
+## Project scope
+
+The project consists of:
+
+- A Go server and web dashboard.
+- A lightweight Linux agent written in C.
+- SQLite storage for agent inventory and resource samples.
+- UDP broadcast discovery on the local network.
+- Shared-secret authentication for agent registration and heartbeat messages.
+- Predefined, bounded diagnostic actions.
+
+LAB Dashboard is designed for a controlled lab or trusted local network. It is **not** a general-purpose remote administration system.
 
 ## Features
 
 - Automatic IPv4 LAN discovery through UDP broadcast.
-- Persistent agent identity and SQLite-backed device inventory.
-- Shared-secret authentication for agent registration and heartbeat messages.
-- Live web dashboard with online/offline status and device selection.
-- Fleet-health donut chart and a live online-device activity trend.
-- Device search/filter and recent diagnostic history for the current browser session.
-- Live per-agent CPU, RAM, disk-capacity, and network-throughput telemetry, stored in SQLite.\n- Resource trend charts and persistent metric history.\n- Structured diagnostics for system status, uptime, memory, disk, processes, listening ports, service processes, network interfaces, DNS configuration, and LAN neighbor cache.
-- Targeted connectivity checks with bounded `ping` and `traceroute` runs.
-- Live CPU, memory, disk, and aggregate network throughput charts.
-- Bash launcher for building, starting, stopping, and updating the project.
-- No arbitrary shell, remote command execution, file transfer, stealth, or propagation.
+- Persistent agent identity and SQLite-backed inventory.
+- Online/offline agent status and device filtering.
+- Live CPU, memory, filesystem and aggregate network-throughput telemetry.
+- Historical resource samples stored in SQLite.
+- Structured diagnostics for uptime, memory, disk, processes, listening ports, services, network interfaces, DNS configuration and LAN neighbour cache.
+- Bounded ping and traceroute checks.
+- Interactive terminal launcher for building, starting, stopping and updating the project.
 
-## Quick start (Linux)
+The agent does not provide arbitrary shell execution, remote command execution, file transfer, stealth functionality or propagation.
 
-Requirements: Go 1.23+, GCC, OpenSSL, Git, `iputils-ping`, `traceroute`, and access to the project network.
+## Requirements
+
+The current Linux build requires:
+
+- Go 1.23 or later.
+- GCC.
+- OpenSSL development headers/libraries.
+- Git.
+- `iputils-ping`.
+- `traceroute`.
+- A Linux host and a trusted IPv4 LAN/broadcast domain.
+
+Install the relevant packages using your distribution's package manager. Package names may vary.
+
+## Quick start
 
 ```bash
+git clone https://github.com/S3RGI09/LAB-Dashboard.git
+cd LAB-Dashboard
 chmod +x lab.sh
 ./lab.sh
 ```
 
-Choose **4) Start both**. The launcher builds the server and agent, creates a local random secret in `.lab-secret`, and starts both services. Open **http://127.0.0.1:8080**.
+Use the interactive launcher to build and start the server and local agent. Choose **Start both**, then open:
 
-Choose **8) Update from GitHub and rebuild** to run `git pull --ff-only origin main`, download Go dependencies, rebuild the binaries, and restart whichever services were already running. The update uses fast-forward-only pulls, so it will stop rather than overwrite local Git changes.
+```text
+http://127.0.0.1:8080
+```
 
-Choose **7) Stop server and agent** when finished.
+The launcher creates a local random shared secret in `.lab-secret` and starts the services. Use the launcher to stop them when finished.
 
-The secret, runtime logs, PID files, and build output are excluded from Git.
+## Connecting another Linux agent
 
-## Add another Linux machine
+The server and agents must be able to communicate on the same trusted IPv4 LAN/broadcast domain.
 
-The server and agent must share a trusted IPv4 LAN/broadcast domain. Copy the contents of `.lab-secret` securely to the other machine and start the agent there with the same secret:
+1. Copy the contents of the server's `.lab-secret` securely to the agent host.
+2. Keep the secret private and do not commit it to source control.
+3. Start the agent with the same secret:
 
 ```bash
 export LAB_SHARED_TOKEN='your-shared-secret'
 ./lab-agent
 ```
 
-Allow UDP port **39001** for discovery and TCP port **9000** between the machines. VM NAT, Wi-Fi client isolation, VLANs, or firewalls can prevent broadcast discovery.
+The documented network ports are:
+
+| Port | Protocol | Purpose |
+| --- | --- | --- |
+| `39001` | UDP | LAN discovery |
+| `9000` | TCP | Agent/server communication |
+| `8080` | TCP | Local web dashboard |
+
+Firewalls, VLANs, Wi-Fi client isolation and virtual-machine NAT can prevent broadcast discovery or agent communication.
 
 ## Manual build
+
+Build the Go server:
 
 ```bash
 go mod download
 go build -o lab-server ./server
+```
+
+Build the C agent:
+
+```bash
 gcc -Wall -Wextra -O2 -o lab-agent agent/agent.c
 ```
 
-Set the same random secret (at least 24 characters) in the server and every agent. Generate it once and securely share that same value; do not generate a different value on each machine.
+Configure the same strong random shared secret for the server and every agent. Generate it once and distribute it securely; do not generate a different value on each host.
 
 ## Dashboard and diagnostics
 
-The dashboard refreshes device inventory and resource telemetry every four seconds. Each agent samples CPU load, memory usage, root filesystem capacity, and cumulative network bytes on its heartbeat. The server stores samples in SQLite; network throughput is calculated from successive counters. Select an online device and choose one of the predefined checks:
+The dashboard refreshes device and resource information periodically. Agents report CPU load, memory usage, root filesystem capacity and cumulative network byte counters. The server stores metric samples in SQLite; throughput is calculated from successive counters.
 
-- **System status** — basic agent/system status.
-- **Uptime** — time since boot.
-- **Memory** — memory usage.
-- **Disk** — filesystem usage.
-- **Processes** — process count.\n- **Listening ports** — TCP listeners and bound UDP ports from the Linux proc filesystem.\n- **Service processes** — a small allowlist of recognised daemon processes currently running.
-- **Network interfaces** — IPv4 addresses and DNS resolver configuration on the agent.
-- **LAN neighbors** — entries currently present in the Linux ARP neighbor cache; this is not a full subnet sweep.
-- **Ping** — four ICMP echo requests to a hostname or IPv4 address.
-- **Traceroute** — a bounded route trace (up to 12 hops) to a hostname or IPv4 address.
+Available predefined checks include:
 
-The fleet-health chart shows the current online/offline split. Resource samples are retained in SQLite and can be queried after a dashboard reload. The online-device activity trend and diagnostic history are browser-session data.
+- System status and uptime.
+- Memory and disk usage.
+- Process count.
+- Listening TCP ports and bound UDP ports.
+- Recognised service processes.
+- Network interfaces and DNS resolver configuration.
+- Entries in the Linux neighbour cache.
+- Ping (limited to four packets).
+- Traceroute (limited to twelve hops).
 
-## API
+The neighbour-cache view is not a full subnet scan. Network throughput is aggregate RX/TX byte rate, not packet capture or per-flow analysis.
 
-- `GET /api/health`\n- `GET /api/metrics?agent_id={id}&limit=300`
-- `GET /api/agents`
-- `POST /api/agents/{id}/diagnostics` with JSON body `{"action":"status"}` (allowed actions: `status`, `uptime`, `memory`, `disk`, `processes`, `ports`, `services`, `network`, `neighbors`, `ping`, `traceroute`)
-- `GET /api/diagnostics/{request_id}`
+## API overview
 
-Network tests accept only hostnames and IPv4-style names made of letters, digits, dots, and hyphens; they do not accept shell commands or arbitrary arguments. Ping is limited to four packets and traceroute to twelve hops. Network throughput is the aggregate RX/TX byte rate reported by each agent, not a packet capture or per-flow analyzer.
+The current server exposes these routes:
 
-## Security notes
+| Method | Route | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/health` | Server health |
+| `GET` | `/api/agents` | Agent inventory |
+| `GET` | `/api/metrics?agent_id={id}&limit=300` | Resource samples |
+| `POST` | `/api/agents/{id}/diagnostics` | Request an allowed diagnostic |
+| `GET` | `/api/diagnostics/{request_id}` | Retrieve diagnostic result |
 
-This is an educational lab prototype, not a production remote-management platform.
+The diagnostics endpoint accepts predefined action names such as `status`, `uptime`, `memory`, `disk`, `processes`, `ports`, `services`, `network`, `neighbors`, `ping` and `traceroute`. Network tests are bounded; they are not arbitrary shell commands.
 
-- Agent TCP traffic is not encrypted. Use only on a trusted, isolated network.
-- The shared secret is common to all agents; per-agent credentials and revocation are not implemented yet.
-- UDP discovery is unauthenticated and is not proof of server identity.
-- Keep the dashboard on localhost. Do not expose the dashboard, agent listener, or discovery service to the public Internet.
-- The dashboard API does not currently have user authentication; localhost binding is an important security boundary.
+## Security model and limitations
+
+<blockquote>
+**Important:** this is an educational lab prototype, not a production remote-management platform. Do not expose it to the public Internet.
+</blockquote>
+
+Known limitations of the current implementation:
+
+- Agent TCP traffic is not encrypted.
+- A shared secret is used across agents; per-agent credentials and individual revocation are not implemented.
+- UDP discovery is unauthenticated and does not prove server identity.
+- The dashboard API does not currently provide user authentication.
+- Keep the dashboard bound to localhost and run the system only on a trusted, isolated network.
+- Do not reuse the shared secret for other services.
+
+Treat all telemetry and diagnostic output as information from machines inside your lab network. Review the source code and network exposure before deploying it.
+
+## Project status
+
+LAB Dashboard is an evolving prototype. Interfaces, diagnostics and deployment details may change between releases.
+
+## Contributing
+
+Issues and pull requests are welcome. Include your Linux distribution, Go version, build output and relevant logs when reporting a problem. Never include shared secrets or other credentials.
+
+## License
+
+See [LICENSE](LICENSE).
