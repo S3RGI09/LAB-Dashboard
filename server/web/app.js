@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
-const state = { agents: [], selectedId: null, requestTimer: null, refreshing: false, onlineHistory: [], diagnostics: [] };
-const labels = { status:"System status", uptime:"Uptime", memory:"Memory", disk:"Disk", processes:"Processes" };
+const state = { agents: [], selectedId: null, requestTimer: null, refreshing: false, onlineHistory: [], diagnostics: [], metrics: [], metricsLoading: false };
+const labels = { status:"System status", uptime:"Uptime", memory:"Memory", disk:"Disk", processes:"Processes", ports:"Listening ports", services:"Service processes" };
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function time(v){if(!v)return "—";const d=new Date(v);return Number.isNaN(d.getTime())?"—":d.toLocaleString();}
 function selected(){return state.agents.find(a=>a.id===state.selectedId);}
@@ -14,6 +14,19 @@ function charts(){
   const area=p+","+ (h-p)+" "+line+" "+pts[pts.length-1][0]+","+(h-p);
   $("activity-chart").innerHTML='<svg viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#6da4ff" stop-opacity=".28"/><stop offset="1" stop-color="#6da4ff" stop-opacity="0"/></linearGradient></defs><polygon points="'+area+'" fill="url(#chart-fill)"/><polyline points="'+line+'" fill="none" stroke="#82b2ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
  }else{$("activity-chart").innerHTML='<div class="chart-empty">Collecting activity data…</div>';}
+}
+function fmtRate(v){if(v<1024)return v.toFixed(0)+" B/s";if(v<1048576)return (v/1024).toFixed(1)+" KB/s";return (v/1048576).toFixed(2)+" MB/s";}
+function drawMetric(id,values){const el=$(id);if(!values.length){el.innerHTML='<span class="chart-empty">Collecting data…</span>';return;}const w=240,h=48,p=3,min=Math.min(...values),max=Math.max(...values),span=max-min||1;const points=values.map((v,i)=>(p+(w-2*p)*(values.length<2?1:i/(values.length-1))).toFixed(1)+","+(h-p-(v-min)/span*(h-2*p)).toFixed(1)).join(" ");el.innerHTML='<svg viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none" aria-hidden="true"><polyline points="'+points+'" fill="none" stroke="#82b2ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';}
+async function loadMetrics(){
+ const a=selected();if(!a||a.status!=="online"){state.metrics=[];$("metrics-updated").textContent="Device offline";return;}
+ if(state.metricsLoading)return;state.metricsLoading=true;
+ try{const response=await fetch("/api/metrics?agent_id="+encodeURIComponent(a.id)+"&limit=60",{cache:"no-store"});if(!response.ok)throw Error("Metrics unavailable");const data=await response.json();state.metrics=Array.isArray(data)?data:[];const last=state.metrics[state.metrics.length-1];if(!last){$("metrics-updated").textContent="Waiting for telemetry samples…";return;}
+  const memPct=last.mem_total_mb?last.mem_used_mb/last.mem_total_mb*100:0,diskPct=last.disk_total_gb?last.disk_used_gb/last.disk_total_gb*100:0;
+  $("metric-cpu").textContent=last.cpu_percent.toFixed(1)+"%";$("metric-memory").textContent=memPct.toFixed(1)+"%";$("metric-disk").textContent=diskPct.toFixed(1)+"%";
+  $("metric-network").textContent=fmtRate(last.rx_bytes_sec+last.tx_bytes_sec);$("metric-network-detail").textContent="↓ "+fmtRate(last.rx_bytes_sec)+"  ↑ "+fmtRate(last.tx_bytes_sec);
+  drawMetric("chart-cpu",state.metrics.map(x=>x.cpu_percent));drawMetric("chart-memory",state.metrics.map(x=>x.mem_total_mb?x.mem_used_mb/x.mem_total_mb*100:0));drawMetric("chart-disk",state.metrics.map(x=>x.disk_total_gb?x.disk_used_gb/x.disk_total_gb*100:0));drawMetric("chart-network",state.metrics.map(x=>x.rx_bytes_sec+x.tx_bytes_sec));
+  $("metrics-updated").textContent="Sampled "+new Date(last.timestamp).toLocaleTimeString();
+ }catch{$("metrics-updated").textContent="Telemetry not available yet";}finally{state.metricsLoading=false;}
 }
 function history(){
  $("diagnostic-history").innerHTML=state.diagnostics.length?state.diagnostics.slice(0,8).map(x=>'<li><span class="history-dot"></span><span><strong>'+esc(x.label)+'</strong><small>'+esc(x.device)+' · '+esc(x.time)+'</small></span><em>'+esc(x.result)+'</em></li>').join(""):'<li class="history-empty">No diagnostics run in this session.</li>';
@@ -37,7 +50,7 @@ async function refresh(){
  }catch{$("api-state").textContent="API unavailable";$("api-dot").classList.add("offline-dot");$("updated").textContent="Could not reach the server. Check that LAB is running.";}
  finally{state.refreshing=false;$("refresh").disabled=false;}
 }
-function select(id){state.selectedId=id;$("diagnostic-output").textContent="Choose a diagnostic above to get started.";$("diagnostic-state").textContent="Ready";render();$("device-panel").scrollIntoView({behavior:"smooth",block:"nearest"});}
+function select(id){state.selectedId=id;state.metrics=[];$("diagnostic-output").textContent="Choose a diagnostic above to get started.";$("diagnostic-state").textContent="Ready";render();$("device-panel").scrollIntoView({behavior:"smooth",block:"nearest"});}
 async function run(action){
  const a=selected();if(!a||a.status!=="online")return;if(state.requestTimer)clearTimeout(state.requestTimer);
  const out=$("diagnostic-output"),status=$("diagnostic-state"),record={label:labels[action],device:a.hostname||a.id,time:new Date().toLocaleTimeString(),result:"Pending"};
