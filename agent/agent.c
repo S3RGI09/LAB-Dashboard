@@ -1,3 +1,4 @@
+#define _DEFAULT_SOURCE 1
 #define _POSIX_C_SOURCE 200809L
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -55,11 +56,20 @@ static int discover_server(char *ip,size_t ip_len,int *port_out){
 }
 static int connect_server(const char *ip,int port){
     char service[16];snprintf(service,sizeof(service),"%d",port);struct addrinfo hints={0},*res=NULL;hints.ai_family=AF_INET;hints.ai_socktype=SOCK_STREAM;
-    if(getaddrinfo(ip,service,&hints,&res)!=0)return -1;int fd=-1;
-    for(struct addrinfo *p=res;p;p=p->ai_next){fd=socket(p->ai_family,p->ai_socktype,p->ai_protocol);if(fd<0)continue;
-        struct timeval tv={.tv_sec=CONNECT_TIMEOUT_SEC};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv));setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof(tv));
-        if(connect(fd,p->ai_addr,p->ai_addrlen)==0)break;close(fd);fd=-1;
-    }freeaddrinfo(res);return fd;
+    if(getaddrinfo(ip,service,&hints,&res)!=0)return -1;
+    int fd=-1;
+    for(struct addrinfo *p=res;p;p=p->ai_next){
+        fd=socket(p->ai_family,p->ai_socktype,p->ai_protocol);
+        if(fd<0)continue;
+        struct timeval tv={.tv_sec=CONNECT_TIMEOUT_SEC};
+        setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv));
+        setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof(tv));
+        if(connect(fd,p->ai_addr,p->ai_addrlen)==0)break;
+        close(fd);
+        fd=-1;
+    }
+    freeaddrinfo(res);
+    return fd;
 }
 static int send_all(int fd,const char *data,size_t len){while(len){ssize_t n=send(fd,data,len,MSG_NOSIGNAL);if(n<0&&errno==EINTR)continue;if(n<=0)return -1;data+=n;len-=(size_t)n;}return 0;}
 static int receive_line(int fd,char *out,size_t cap){size_t used=0;while(used+1<cap){char c;ssize_t n=recv(fd,&c,1,0);if(n<0&&errno==EINTR)continue;if(n<=0)return -1;if(c=='\n'){out[used]='\0';return 0;}if(c!='\r')out[used++]=c;}return -1;}
@@ -89,7 +99,8 @@ static int run_network_tool(const char *action,const char *target,char *out,size
 }
 
 static int run_diagnostic(const char *action,const char *target,char *out,size_t cap){
-    if(cap==0)return -1;out[0]=0;
+    if(cap==0)return -1;
+    out[0]=0;
     if(strcmp(action,"ping")==0 || strcmp(action,"traceroute")==0) return run_network_tool(action,target,out,cap);
     if(strcmp(action,"network")==0){
         char host[256]="unknown";(void)gethostname(host,sizeof(host)-1);size_t used=(size_t)snprintf(out,cap,"HOST\n%s\n\nNETWORK INTERFACES\n",host);struct ifaddrs *ifs=NULL;
@@ -119,7 +130,24 @@ static void collect_metrics(Metrics *m){
   if(fgets(line,sizeof(line),f)){(void)sscanf(line,"cpu %llu %llu %llu %llu %llu %llu %llu %llu",&u,&n,&sy,&id,&iw,&irq,&si,&st);unsigned long long total=u+n+sy+id+iw+irq+si+st,idle=id+iw;if(prev_total&&total>prev_total){unsigned long long dt=total-prev_total,di=idle-prev_idle;m->cpu=100.0*(double)(dt-di)/(double)dt;}prev_total=total;prev_idle=idle;}fclose(f);}
  f=fopen("/proc/meminfo","r");if(f){char line[256];unsigned long long total=0,avail=0;while(fgets(line,sizeof(line),f)){if(sscanf(line,"MemTotal: %llu kB",&total)==1)continue;if(sscanf(line,"MemAvailable: %llu kB",&avail)==1)continue;}fclose(f);m->mem_total=total/1024;m->mem_used=total>avail?(total-avail)/1024:0;}
  struct statvfs v;if(statvfs("/",&v)==0){unsigned long long t=(unsigned long long)v.f_blocks*v.f_frsize,freeb=(unsigned long long)v.f_bavail*v.f_frsize;m->disk_total=t>>30;m->disk_used=(t-freeb)>>30;}
- f=fopen("/proc/net/dev","r");if(f){char line[512];int row=0;while(fgets(line,sizeof(line),f)){if(row++<2)continue;char iface[64];unsigned long long rx=0,tx=0;if(sscanf(line," %63[^:]: %llu %*llu %*llu %*llu %*llu %*llu %*llu %*llu %llu",iface,&rx,&tx)==3&&strcmp(iface,"lo")!=0){m->rx+=rx;m->tx+=tx;}}fclose(f);}
+ f=fopen("/proc/net/dev","r");if(f){
+  char line[512];int row=0;
+  while(fgets(line,sizeof(line),f)){
+   if(row++<2)continue;
+   char iface[64];unsigned long long values[16]={0};
+   char *colon=strchr(line,':');if(!colon)continue;
+   size_t name_len=(size_t)(colon-line);
+   while(name_len>0&&line[name_len-1]==' ')name_len--;
+   if(name_len==0||name_len>=sizeof(iface))continue;
+   memcpy(iface,line,name_len);iface[name_len]='\\0';
+   int fields=sscanf(colon+1,
+    "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu",
+    &values[0],&values[1],&values[2],&values[3],&values[4],&values[5],&values[6],&values[7],
+    &values[8],&values[9],&values[10],&values[11],&values[12],&values[13],&values[14],&values[15]);
+   if(fields==16&&strcmp(iface,"lo")!=0){m->rx+=values[0];m->tx+=values[8];}
+  }
+  fclose(f);
+ }
 }
 static int send_heartbeat(int fd,const char *id,const char *token){Metrics m;collect_metrics(&m);char line[768];int n=snprintf(line,sizeof(line),"{\"type\":\"HEARTBEAT\",\"id\":\"%s\",\"token\":\"%s\",\"cpu_percent\":%.2f,\"mem_total_mb\":%llu,\"mem_used_mb\":%llu,\"disk_total_gb\":%llu,\"disk_used_gb\":%llu,\"net_rx_bytes\":%llu,\"net_tx_bytes\":%llu}\n",id,token,m.cpu,m.mem_total,m.mem_used,m.disk_total,m.disk_used,m.rx,m.tx);return n<0||(size_t)n>=sizeof(line)?-1:send_all(fd,line,(size_t)n);}
 static int send_result(int fd,const char *id,const char *token,const char *request,const char *output){
