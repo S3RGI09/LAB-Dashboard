@@ -1,4 +1,4 @@
-# LAB Control Center v0.3.1
+# LAB Control Center v0.4.0
 
 A small LAN-only agent inventory lab written in Go and C. All project-facing text, logs, comments, and documentation are in English.
 
@@ -9,7 +9,7 @@ A small LAN-only agent inventory lab written in Go and C. All project-facing tex
 - Shared-secret authentication for registration and heartbeat messages.
 - Go TCP server with concurrent client handling and SQLite persistence.
 - Bounded newline-delimited JSON messages and connection deadlines.
-- Live read-only dashboard with inventory, online/offline status, API state, and last refresh time.
+- Live dashboard with inventory, online/offline status, and a restricted diagnostics panel.\n- Allowlisted diagnostics: status, uptime, memory, disk, and process count. No arbitrary shell or command execution.\n- Local Bash launcher with a menu to build, start the Go server, start the C agent, start both, open the dashboard, inspect status, and stop services.
 - No infection, exploitation, propagation, stealth, arbitrary command execution, remote shell, or file transfer.
 
 ## Requirements
@@ -20,7 +20,7 @@ A small LAN-only agent inventory lab written in Go and C. All project-facing tex
 - Firewall access between the lab machines for UDP 39001 and TCP 9000.
 - Internet access once to download the Go SQLite dependency.
 
-## 1. Configure a shared secret
+## Quick start (Linux)\n\nThe easiest way to run the project on one Linux PC is with the included menu launcher:\n\n```bash\nchmod +x lab.sh\n./lab.sh\n```\n\nChoose **4) Start both**. The launcher builds the Go server and C agent when needed, generates a local random secret in `.lab-secret`, and starts both processes. The secret and runtime logs/PID files are kept locally and are excluded from Git. Open `http://127.0.0.1:8080` to use the dashboard. Choose **7) Stop server and agent** to stop them.\n\nTo test another VM, copy the same secret value securely to that VM and run the agent there; both machines must share the same LAN/broadcast domain.\n\n## 1. Configure a shared secret
 
 Generate a random secret of at least 24 characters:
 
