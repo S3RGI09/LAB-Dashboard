@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 const state = { agents: [], selectedId: null, requestTimer: null, refreshing: false, onlineHistory: [], diagnostics: [], metrics: [], metricsLoading: false };
-const labels = { status:"System status", uptime:"Uptime", memory:"Memory", disk:"Disk", processes:"Processes", ports:"Listening ports", services:"Service processes" };
+const labels = { status:"System status", uptime:"Uptime", memory:"Memory", disk:"Disk", processes:"Processes", ports:"Port scan", services:"Service processes" };
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function time(v){if(!v)return "—";const d=new Date(v);return Number.isNaN(d.getTime())?"—":d.toLocaleString();}
 function selected(){return state.agents.find(a=>a.id===state.selectedId);}
@@ -27,6 +27,12 @@ async function loadMetrics(){
   drawMetric("chart-cpu",state.metrics.map(x=>x.cpu_percent));drawMetric("chart-memory",state.metrics.map(x=>x.mem_total_mb?x.mem_used_mb/x.mem_total_mb*100:0));drawMetric("chart-disk",state.metrics.map(x=>x.disk_total_gb?x.disk_used_gb/x.disk_total_gb*100:0));drawMetric("chart-network",state.metrics.map(x=>x.rx_bytes_sec+x.tx_bytes_sec));
   $("metrics-updated").textContent="Sampled "+new Date(last.timestamp).toLocaleTimeString();
  }catch{$("metrics-updated").textContent="Telemetry not available yet";}finally{state.metricsLoading=false;}
+}
+const wellKnownPorts={20:"FTP-DATA",21:"FTP",22:"SSH",23:"TELNET",25:"SMTP",53:"DNS",67:"DHCP",68:"DHCP",69:"TFTP",80:"HTTP",110:"POP3",111:"RPCBIND",123:"NTP",135:"MS-RPC",137:"NETBIOS-NS",138:"NETBIOS-DGM",139:"NETBIOS-SSN",143:"IMAP",161:"SNMP",162:"SNMP-TRAP",179:"BGP",389:"LDAP",443:"HTTPS",445:"SMB",465:"SMTPS",514:"SYSLOG",587:"SMTP-SUBMISSION",631:"IPP",636:"LDAPS",993:"IMAPS",995:"POP3S",1433:"MS-SQL",1521:"ORACLE",2049:"NFS",2375:"DOCKER",2376:"DOCKER-TLS",3000:"DEV-HTTP",3306:"MYSQL",3389:"RDP",5432:"POSTGRESQL",5900:"VNC",6379:"REDIS",8000:"HTTP-ALT",8080:"HTTP-PROXY",8443:"HTTPS-ALT",9000:"LAB/TCP",9090:"PROMETHEUS",9200:"ELASTICSEARCH",27017:"MONGODB"};
+function renderPorts(output){
+ const rows=String(output||"").split(/\\r?\\n/).map(line=>{const m=line.match(/^(TCP6?|UDP6?) port (\\d+)$/i);if(!m)return null;const proto=m[1].toUpperCase().startsWith("TCP")?"TCP":"UDP",port=Number(m[2]);return {port,proto,service:wellKnownPorts[port]||"Unknown",state:proto==="TCP"?"LISTEN":"BOUND"};}).filter(Boolean).sort((a,b)=>a.port-b.port||a.proto.localeCompare(b.proto));
+ if(!rows.length)return '<p class="ports-empty">'+esc(output||"No listening ports detected.")+'</p>';
+ return '<div class="ports-summary"><strong>'+rows.length+'</strong> listening / bound sockets <span>·</span> local device inventory</div><div class="ports-table-wrap"><table class="ports-table"><thead><tr><th>PORT</th><th>PROTO</th><th>SERVICE</th><th>STATE</th></tr></thead><tbody>'+rows.map(r=>'<tr><td class="port-number">'+r.port+'</td><td><span class="protocol-tag">'+r.proto+'</span></td><td>'+esc(r.service)+'</td><td><span class="port-state '+(r.proto==="TCP"?"tcp-state":"udp-state")+'">'+(r.proto==="TCP"?"LISTENING":"BOUND")+'</span></td></tr>').join("")+'</tbody></table></div><p class="ports-note">Only sockets currently listening (TCP) or bound (UDP) are shown. Service names are identified by their well-known port; this is not a remote Nmap scan.</p>';
 }
 function history(){
  $("diagnostic-history").innerHTML=state.diagnostics.length?state.diagnostics.slice(0,8).map(x=>'<li><span class="history-dot"></span><span><strong>'+esc(x.label)+'</strong><small>'+esc(x.device)+' · '+esc(x.time)+'</small></span><em>'+esc(x.result)+'</em></li>').join(""):'<li class="history-empty">No diagnostics run in this session.</li>';
@@ -60,7 +66,7 @@ async function run(action){
   if(!response.ok)throw Error((await response.text())||"Request failed ("+response.status+")");const d=await response.json(),started=Date.now();status.textContent="Waiting for agent";
   const poll=async()=>{
    try{const rr=await fetch("/api/diagnostics/"+encodeURIComponent(d.id),{cache:"no-store"});if(!rr.ok)throw Error("Could not retrieve diagnostic result");const result=await rr.json();
-    if(result.status==="complete"){out.textContent=result.output||"The agent returned no output.";status.textContent="Completed · "+labels[action];record.result="Complete";return;}
+    if(result.status==="complete"){if(action==="ports"){out.classList.add("ports-result");out.innerHTML=renderPorts(result.output);}else{out.classList.remove("ports-result");out.textContent=result.output||"The agent returned no output.";}status.textContent="Completed · "+labels[action];record.result="Complete";return;}
     if(Date.now()-started>30000){status.textContent="Timed out";out.textContent="No response received within 30 seconds. Check that the agent is still connected.";record.result="Timed out";return;}
     state.requestTimer=setTimeout(poll,900);
    }catch(e){status.textContent="Could not retrieve result";out.textContent=e.message;record.result="Failed";}
