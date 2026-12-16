@@ -20,6 +20,6 @@ jobs:
       - name: Test Go packages
         run: go test ./...
       - name: Build Go server
-        run: go build -v ./server
+        run: mkdir -p bin && go build -v -o bin/lab-server ./server
       - name: Build Linux C agent
         run: gcc -Wall -Wextra -O2 -o /tmp/lab-agent agent/agent.c
