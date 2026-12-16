@@ -4,30 +4,59 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b1020">
+  <meta name="description" content="A lightweight local dashboard for monitoring LAB agents and running safe system diagnostics.">
   <title>LAB Control Center</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <main class="shell">
     <header class="topbar">
-      <div><p class="eyebrow">LOCAL NETWORK / LAB ENVIRONMENT</p><h1>LAB Control Center</h1></div>
-      <div class="connection"><span class="dot"></span><span id="api-state">Connecting to API…</span></div>
+      <div class="brand">
+        <div class="brand-mark">L</div>
+        <div><p class="eyebrow">LOCAL NETWORK</p><h1>LAB <span>Control Center</span></h1></div>
+      </div>
+      <div class="connection"><span class="dot" id="api-dot"></span><span id="api-state">Connecting…</span></div>
     </header>
-    <section class="stats">
-      <article class="stat"><span>Total agents</span><strong id="total">—</strong></article>
-      <article class="stat"><span>Online</span><strong id="online" class="green">—</strong></article>
-      <article class="stat"><span>Offline</span><strong id="offline">—</strong></article>
+
+    <section class="welcome">
+      <div><p class="eyebrow">OVERVIEW</p><h2>Your machines, at a glance.</h2><p class="muted">Select a device to inspect it and run a diagnostic.</p></div>
+      <button id="refresh" class="button button-secondary" type="button"><span aria-hidden="true">↻</span> Refresh</button>
     </section>
-    <section class="panel">
-      <div class="panel-heading"><div><p class="eyebrow">INVENTORY</p><h2>Registered agents</h2></div><button id="refresh" type="button">Refresh</button></div>
+
+    <section class="stats" aria-label="Agent summary">
+      <article class="stat"><span class="stat-label">Total devices</span><strong id="total">—</strong></article>
+      <article class="stat"><span class="stat-label">Online</span><strong id="online" class="green">—</strong></article>
+      <article class="stat"><span class="stat-label">Offline</span><strong id="offline">—</strong></article>
+    </section>
+
+    <section class="panel inventory">
+      <div class="panel-heading"><div><p class="eyebrow">DEVICES</p><h2>Agent inventory</h2></div><span class="live-label"><span class="live-dot"></span> Live updates</span></div>
       <div class="table-wrap">
-        <table><thead><tr><th>Agent</th><th>Hostname</th><th>Platform</th><th>Address</th><th>Status</th><th>Last seen</th></tr></thead>
+        <table>
+          <thead><tr><th>Device</th><th>Platform</th><th>Address</th><th>Status</th><th>Last seen</th><th></th></tr></thead>
           <tbody id="agents"><tr><td colspan="6" class="empty">Waiting for agents…</td></tr></tbody>
         </table>
       </div>
-      <div class="panel-meta"><p class="footnote">Read-only inventory. Agents report identity and heartbeat data; remote execution is not enabled.</p><p id="updated" class="footnote" aria-live="polite">Not updated yet</p></div>
+      <p class="footnote" id="updated" aria-live="polite">Not updated yet</p>
     </section>
-    <footer>LAB Control Center <span>v0.3.1 · LAN only</span></footer>
+
+    <section class="panel device-panel" id="device-panel" hidden>
+      <div class="panel-heading"><div><p class="eyebrow">DEVICE DETAILS</p><h2 id="selected-name">Select a device</h2><p class="muted small" id="selected-meta"></p></div><span id="selected-status" class="status offline">Offline</span></div>
+      <div class="diagnostics-heading"><div><h3>Quick diagnostics</h3><p class="muted small">Safe, predefined checks. No remote shell or arbitrary commands.</p></div></div>
+      <div class="diagnostic-actions">
+        <button class="button diagnostic" data-action="status">System status</button>
+        <button class="button diagnostic" data-action="uptime">Uptime</button>
+        <button class="button diagnostic" data-action="memory">Memory</button>
+        <button class="button diagnostic" data-action="disk">Disk</button>
+        <button class="button diagnostic" data-action="processes">Processes</button>
+      </div>
+      <div class="output-wrap">
+        <div class="output-top"><span>DIAGNOSTIC OUTPUT</span><span id="diagnostic-state">Ready</span></div>
+        <pre id="diagnostic-output" aria-live="polite">Choose a diagnostic above to get started.</pre>
+      </div>
+    </section>
+
+    <footer><span>LAB Control Center</span><span>v0.4.0 · Local-first</span></footer>
   </main>
   <script src="/app.js"></script>
 </body>
