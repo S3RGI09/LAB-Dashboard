@@ -86,10 +86,10 @@ func main() {
 	mux.Handle("/", http.FileServer(http.Dir("server/web")))
 	mux.HandleFunc("/api/agents", s.handleAgents)
 	mux.HandleFunc("/api/health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]string{"status": "ok", "version": "0.3.0"})
+		writeJSON(w, map[string]string{"status": "ok", "version": "0.3.1"})
 	})
 	httpAddr := env("LAB_HTTP_ADDR", "127.0.0.1:8080")
-	log.Printf("LAB Control Center v0.3.0")
+	log.Printf("LAB Control Center v0.3.1")
 	log.Printf("Dashboard: http://%s", httpAddr)
 	log.Printf("TCP agent listener: %s", listenAddr)
 	log.Printf("LAN discovery: UDP %d", discoveryPort)
