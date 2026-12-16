@@ -77,14 +77,15 @@ function renderTraceroute(panel,lines){
   if(!Number.isInteger(hop)||hop<1||hop>64)return null;
   if(rest==="*"||/^\*\s+\*\s+\*/.test(rest))return {hop,host:"No response",times:[],timeout:true};
   const times=[...rest.matchAll(/([\d.]+)\s*ms/gi)].map(x=>Number(x[1]));
-  const host=rest.replace(/\s+[\d.]+\s*ms/gi,"").replace(/\s+/g," ").trim();
+  const host=rest.replace(/\s+[\d.]+\s*ms/gi,"").replace(/\s*[·•]\s*/g," ").replace(/\s+/g," ").trim();
   return {hop,host:host||"Unknown host",times,timeout:times.length===0};
  }).filter(Boolean);
  const rows=hops.map(h=>{
   const timing=h.times.length?h.times.map(t=>t.toFixed(2)+" ms").join(" · "):"Request timed out";
   return '<div class="trace-hop"><span class="trace-hop-num">'+String(h.hop).padStart(2,"0")+'</span><span class="trace-hop-line"></span><div class="trace-hop-info"><strong>'+esc(h.host)+'</strong><small>'+(h.timeout?'<span class="net-timeout">NO RESPONSE</span>':esc(timing))+'</small></div></div>';
  }).join("");
- const reached=hops.some(h=>h.host===target.split(" ")[0]||h.host.includes(target.split(" ")[0]));
+ const targetHost=(target.match(/\(([^)]+)\)/)||[])[1]||target.split(" ")[0];
+ const reached=hops.some(h=>h.host===targetHost||h.host.includes(targetHost));
  panel.innerHTML='<div class="net-result"><div class="net-result-head"><div><p class="eyebrow">ROUTE TRACE</p><h3>Traceroute result</h3><span class="net-target">'+esc(target)+'</span></div><span class="net-state '+(reached?"success":"partial")+'">'+(reached?"DESTINATION REACHED":"TRACE COMPLETE")+'</span></div><div class="trace-summary"><strong>'+hops.length+'</strong><span>hops reported</span><span class="trace-limit">12 hop limit</span></div><div class="net-section-title"><span>NETWORK PATH</span><small>'+hops.length+' entries</small></div><div class="trace-list">'+(rows||'<p class="net-empty">No hop data returned.</p>')+'</div></div>';
 }
 function renderPorts(output){
