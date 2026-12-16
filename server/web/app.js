@@ -33,12 +33,59 @@ function renderDiagnostic(action,output){
  const panel=$("diagnostic-output");
  const lines=String(output||"").split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
  const heading=labels[action]||"Diagnostic";
+ if(action==="ping"){renderPing(panel,lines);return;}
+ if(action==="traceroute"){renderTraceroute(panel,lines);return;}
  const rows=lines.map((line,i)=>{
   const parts=line.split(/\s{2,}/);
   const primary=parts.shift()||line;
   return '<article class="result-row"><span class="result-index">'+String(i+1).padStart(2,"0")+'</span><div><strong>'+esc(primary)+'</strong>'+(parts.length?'<small>'+esc(parts.join(" · "))+'</small>':"")+'</div></article>';
  }).join("");
  panel.innerHTML='<div class="result-heading"><span>'+esc(heading)+'</span><small>'+lines.length+' entries</small></div><div class="result-list">'+(rows||'<p class="result-empty">No data returned.</p>')+'</div>';
+}
+function extractTarget(lines){
+ const line=lines.find(x=>/^TARGET\s+/i.test(x));
+ if(!line)return "Unknown target";
+ return line.replace(/^TARGET\s+/i,"").trim();
+}
+function renderPing(panel,lines){
+ const target=extractTarget(lines);
+ const packetLine=lines.find(x=>/packets transmitted/i.test(x))||"";
+ const latencyLine=lines.find(x=>/^rtt /i.test(x))||"";
+ const packetMatch=packetLine.match(/(\d+)\s+packets transmitted,\s*(\d+)\s+received,\s*([\d.]+)%\s+packet loss/i);
+ const latencyMatch=latencyLine.match(/=\s*([\d.]+)\/([\d.]+)\/([\d.]+)\/([\d.]+)\s*ms/i);
+ const replies=lines.map(line=>{
+  const m=line.match(/^\d+\s+bytes from\s+(.+?):\s*icmp_seq=(\d+)\s+ttl=(\d+)\s+time=([\d.]+)\s*ms/i);
+  return m?{host:m[1],seq:m[2],ttl:m[3],ms:Number(m[4])}:null;
+ }).filter(Boolean);
+ const sent=packetMatch?Number(packetMatch[1]):replies.length;
+ const received=packetMatch?Number(packetMatch[2]):replies.length;
+ const loss=packetMatch?Number(packetMatch[3]):(sent?100*(sent-received)/sent:0);
+ const avg=latencyMatch?Number(latencyMatch[2]):(replies.length?replies.reduce((n,r)=>n+r.ms,0)/replies.length:null);
+ const min=latencyMatch?Number(latencyMatch[1]):(replies.length?Math.min(...replies.map(r=>r.ms)):null);
+ const max=latencyMatch?Number(latencyMatch[3]):(replies.length?Math.max(...replies.map(r=>r.ms)):null);
+ const status=received===sent&&sent>0?"success":received>0?"partial":"failure";
+ const statCards='<div class="net-stat-grid"><article><span>PACKETS</span><strong>'+received+' <small>/ '+sent+'</small></strong></article><article><span>PACKET LOSS</span><strong class="'+(loss===0?'net-good':loss<100?'net-warn':'net-bad')+'">'+loss.toFixed(0)+'%</strong></article><article><span>AVG LATENCY</span><strong>'+(avg===null?'—':avg.toFixed(2)+' <small>ms</small>')+'</strong></article></div>';
+ const latency='<div class="net-latency"><span>MIN <b>'+(min===null?'—':min.toFixed(2)+' ms')+'</b></span><span>MAX <b>'+(max===null?'—':max.toFixed(2)+' ms')+'</b></span><span>JITTER <b>'+(latencyMatch?Number(latencyMatch[4]).toFixed(2)+' ms':'—')+'</b></span></div>';
+ const rows=replies.map(r=>'<div class="ping-reply"><span class="reply-check">✓</span><span class="reply-seq">SEQ '+r.seq+'</span><strong>'+esc(r.host)+'</strong><span>TTL '+r.ttl+'</span><b>'+r.ms.toFixed(2)+' ms</b></div>').join("");
+ panel.innerHTML='<div class="net-result"><div class="net-result-head"><div><p class="eyebrow">ICMP ECHO</p><h3>Ping result</h3><span class="net-target">'+esc(target)+'</span></div><span class="net-state '+status+'">'+(status==="success"?"REACHABLE":status==="partial"?"PARTIAL":"NO REPLY")+'</span></div>'+statCards+latency+'<div class="net-section-title"><span>REPLIES</span><small>'+replies.length+' of '+sent+' received</small></div><div class="ping-replies">'+(rows||'<p class="net-empty">No ICMP replies received.</p>')+'</div></div>';
+}
+function renderTraceroute(panel,lines){
+ const target=extractTarget(lines);
+ const hops=lines.map(line=>{
+  const m=line.match(/^(\d+)\s+(.+)$/);if(!m)return null;
+  const hop=Number(m[1]),rest=m[2].trim();
+  if(!Number.isInteger(hop)||hop<1||hop>64)return null;
+  if(rest==="*"||/^\*\s+\*\s+\*/.test(rest))return {hop,host:"No response",times:[],timeout:true};
+  const times=[...rest.matchAll(/([\d.]+)\s*ms/gi)].map(x=>Number(x[1]));
+  const host=rest.replace(/\s+[\d.]+\s*ms/gi,"").replace(/\s+/g," ").trim();
+  return {hop,host:host||"Unknown host",times,timeout:times.length===0};
+ }).filter(Boolean);
+ const rows=hops.map(h=>{
+  const timing=h.times.length?h.times.map(t=>t.toFixed(2)+" ms").join(" · "):"Request timed out";
+  return '<div class="trace-hop"><span class="trace-hop-num">'+String(h.hop).padStart(2,"0")+'</span><span class="trace-hop-line"></span><div class="trace-hop-info"><strong>'+esc(h.host)+'</strong><small>'+(h.timeout?'<span class="net-timeout">NO RESPONSE</span>':esc(timing))+'</small></div></div>';
+ }).join("");
+ const reached=hops.some(h=>h.host===target.split(" ")[0]||h.host.includes(target.split(" ")[0]));
+ panel.innerHTML='<div class="net-result"><div class="net-result-head"><div><p class="eyebrow">ROUTE TRACE</p><h3>Traceroute result</h3><span class="net-target">'+esc(target)+'</span></div><span class="net-state '+(reached?"success":"partial")+'">'+(reached?"DESTINATION REACHED":"TRACE COMPLETE")+'</span></div><div class="trace-summary"><strong>'+hops.length+'</strong><span>hops reported</span><span class="trace-limit">12 hop limit</span></div><div class="net-section-title"><span>NETWORK PATH</span><small>'+hops.length+' entries</small></div><div class="trace-list">'+(rows||'<p class="net-empty">No hop data returned.</p>')+'</div></div>';
 }
 function renderPorts(output){
  const unique=new Map();
