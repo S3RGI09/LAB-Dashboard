@@ -1,0 +1,7 @@
+# Local launcher state and credentials
+.lab-secret
+.lab-runtime/
+bin/
+lab-control-center.db
+lab-control-center.db-shm
+lab-control-center.db-wal
