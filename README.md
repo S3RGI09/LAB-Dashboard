@@ -9,7 +9,7 @@ A small LAN-only agent inventory lab written in Go and C. All project-facing tex
 - Shared-secret authentication for registration and heartbeat messages.
 - Go TCP server with concurrent client handling and SQLite persistence.
 - Bounded newline-delimited JSON messages and connection deadlines.
-- Live dashboard with inventory, online/offline status, and a restricted diagnostics panel.\n- Allowlisted diagnostics: status, uptime, memory, disk, and process count. No arbitrary shell or command execution.\n- Local Bash launcher with a menu to build, start the Go server, start the C agent, start both, open the dashboard, inspect status, and stop services.
+- Live dashboard with inventory, online/offline status, API state, and last refresh time.\n- Restricted diagnostics API for status, uptime, memory, disk, and process count. The dashboard controls for these actions are still being built.\n- Allowlisted diagnostics: status, uptime, memory, disk, and process count. No arbitrary shell or command execution.\n- Local Bash launcher with a menu to build, start the Go server, start the C agent, start both, open the dashboard, inspect status, and stop services.
 - No infection, exploitation, propagation, stealth, arbitrary command execution, remote shell, or file transfer.
 
 ## Requirements
