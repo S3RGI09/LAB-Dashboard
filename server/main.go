@@ -29,7 +29,7 @@ const (
 )
 
 var allowedDiagnostics = map[string]bool{
-	"status": true, "uptime": true, "memory": true, "disk": true, "processes": true, "ports": true, "services": true,
+	"status": true, "uptime": true, "memory": true, "disk": true, "processes": true, "ports": true, "services": true, "network": true, "neighbors": true, "ping": true, "traceroute": true,
 }
 
 type Agent struct {
@@ -50,6 +50,7 @@ type Message struct {
 	OS string `json:"os,omitempty"`
 	Arch string `json:"arch,omitempty"`
 	Action string `json:"action,omitempty"`
+	Target string `json:"target,omitempty"`
 	RequestID string `json:"request_id,omitempty"`
 	Output string `json:"output,omitempty"`
 	CPUPercent float64 `json:"cpu_percent"`
@@ -77,6 +78,7 @@ type Diagnostic struct {
 	ID string `json:"id"`
 	AgentID string `json:"agent_id"`
 	Action string `json:"action"`
+	Target string `json:"target,omitempty"`
 	Status string `json:"status"`
 	Output string `json:"output,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
@@ -116,9 +118,9 @@ func main() {
 	mux.HandleFunc("/api/metrics", s.handleMetrics)
 	mux.HandleFunc("/api/agents/", s.handleAgentDiagnostics)
 	mux.HandleFunc("/api/diagnostics/", s.handleDiagnosticResult)
-	mux.HandleFunc("/api/health", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, map[string]string{"status":"ok","version":"0.5.0"}) })
+	mux.HandleFunc("/api/health", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, map[string]string{"status":"ok","version":"0.6.0"}) })
 	httpAddr := env("LAB_HTTP_ADDR", "127.0.0.1:8080")
-	log.Printf("LAB Control Center v0.5.0")
+	log.Printf("LAB Control Center v0.6.0")
 	log.Printf("Dashboard: http://%s", httpAddr)
 	log.Printf("TCP agent listener: %s", listenAddr)
 	log.Printf("LAN discovery: UDP %d", discoveryPort)
@@ -159,7 +161,7 @@ func (s *Server) handleAgent(conn net.Conn) {
 			if _,err=s.db.Exec(`UPDATE agents SET remote_addr=?,last_seen=? WHERE id=?`,remote,now.Format(time.RFC3339Nano),m.ID);err!=nil{return}
 			if m.MemTotalMB>0 { if _,err=s.db.Exec(`INSERT INTO metrics(agent_id,ts,cpu,mem_total,mem_used,disk_total,disk_used,rx,tx) VALUES(?,?,?,?,?,?,?,?,?)`,m.ID,now.Format(time.RFC3339Nano),m.CPUPercent,m.MemTotalMB,m.MemUsedMB,m.DiskTotalGB,m.DiskUsedGB,m.NetRXBytes,m.NetTXBytes);err!=nil{log.Printf("Metrics write: %v",err)} }
 			reply:=map[string]string{"type":"HEARTBEAT_ACK"}
-			s.mu.Lock(); queue:=s.pending[m.ID]; if len(queue)>0 { d:=queue[0]; s.pending[m.ID]=queue[1:]; reply["action"]=d.Action; reply["request_id"]=d.ID }; s.mu.Unlock()
+			s.mu.Lock(); queue:=s.pending[m.ID]; if len(queue)>0 { d:=queue[0]; s.pending[m.ID]=queue[1:]; reply["action"]=d.Action; reply["request_id"]=d.ID; if d.Target!="" { reply["target"]=d.Target } }; s.mu.Unlock()
 			if writeReply(conn,reply)!=nil{return}
 		case "RESULT":
 			if len(m.RequestID)>80||len(m.Output)>2048{return}
@@ -198,12 +200,16 @@ func (s *Server) handleAgentDiagnostics(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodPost{http.Error(w,"method not allowed",405);return}
 	id:=strings.TrimPrefix(r.URL.Path,"/api/agents/");id=strings.TrimSuffix(id,"/diagnostics")
 	if id==""||strings.Contains(id,"/"){http.NotFound(w,r);return}
-	var req struct{Action string `json:"action"`}
+	var req struct{Action string `json:"action"`; Target string `json:"target"`}
 	r.Body=http.MaxBytesReader(w,r.Body,256);defer r.Body.Close()
 	if err:=json.NewDecoder(r.Body).Decode(&req);err!=nil{http.Error(w,"invalid request",400);return}
 	if !allowedDiagnostics[req.Action]{http.Error(w,"unsupported diagnostic action",400);return}
+	if req.Action=="ping" || req.Action=="traceroute" {
+		if len(req.Target)==0 || len(req.Target)>253 { http.Error(w,"a valid target is required",400); return }
+		for _,ch:=range req.Target { if !((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch=='.'||ch=='-') { http.Error(w,"target must be a hostname or IPv4 address",400); return } }
+	} else { req.Target="" }
 	s.mu.Lock();a,ok:=s.agents[id];if !ok{s.mu.Unlock();http.NotFound(w,r);return};if a.Status!="online"{s.mu.Unlock();http.Error(w,"agent is offline",409);return}
-	d:=Diagnostic{ID:fmt.Sprintf("%d",time.Now().UnixNano()),AgentID:id,Action:req.Action,Status:"queued",CreatedAt:time.Now().UTC()}
+	d:=Diagnostic{ID:fmt.Sprintf("%d",time.Now().UnixNano()),AgentID:id,Action:req.Action,Target:req.Target,Status:"queued",CreatedAt:time.Now().UTC()}
 	s.diagnostics[d.ID]=d;s.pending[id]=append(s.pending[id],d);s.mu.Unlock();writeJSON(w,d)
 }
 func (s *Server) handleDiagnosticResult(w http.ResponseWriter,r *http.Request) {
