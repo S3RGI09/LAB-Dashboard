@@ -5,3 +5,7 @@ bin/
 lab-control-center.db
 lab-control-center.db-shm
 lab-control-center.db-wal
+
+# Compiled executables
+/lab-server
+/lab-agent
