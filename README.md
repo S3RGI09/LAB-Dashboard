@@ -62,7 +62,7 @@ The dashboard refreshes device inventory and resource telemetry every four secon
 - **Disk** — filesystem usage.
 - **Processes** — process count.\n- **Listening ports** — TCP listeners and bound UDP ports from the Linux proc filesystem.\n- **Service processes** — a small allowlist of recognised daemon processes currently running.
 
-The fleet-health chart shows the current online/offline split. The activity chart records online-device counts while the dashboard is open; it is a live session trend, not historical server-side telemetry. Diagnostic history is also kept in the current browser session only.
+The fleet-health chart shows the current online/offline split. Resource samples are retained in SQLite and can be queried after a dashboard reload. The online-device activity trend and diagnostic history are browser-session data.
 
 ## API
 
