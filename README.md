@@ -1,5 +1,7 @@
 # LAB Dashboard
 
+[![CI](https://github.com/S3RGI09/LAB-Dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/S3RGI09/LAB-Dashboard/actions/workflows/ci.yml)
+
 **A local-network Linux agent inventory, telemetry and diagnostics dashboard.**
 
 LAB Dashboard is an educational systems-monitoring project built with Go, C, SQLite and a Bash launcher. It discovers agents on a trusted IPv4 LAN, maintains a device inventory, stores resource metrics and exposes a browser-based dashboard for predefined diagnostics.
@@ -166,3 +168,10 @@ Issues and pull requests are welcome. Include your Linux distribution, Go versio
 ## License
 
 See [LICENSE](LICENSE).
+
+
+## Project resources
+
+- [Changelog](CHANGELOG.md)
+- [Contributing guidelines](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
