@@ -58,7 +58,14 @@ build_project() {
 }
 
 ensure_built() {
-  if [[ ! -x "$SERVER_BIN" || ! -x "$AGENT_BIN" ]]; then
+  local rebuild=0
+  [[ ! -x "$SERVER_BIN" || ! -x "$AGENT_BIN" ]] && rebuild=1
+  if (( ! rebuild )); then
+    [[ server/main.go -nt "$SERVER_BIN" || server/go.mod -nt "$SERVER_BIN" || server/go.sum -nt "$SERVER_BIN" ]] && rebuild=1
+    [[ agent/agent.c -nt "$AGENT_BIN" ]] && rebuild=1
+  fi
+  if (( rebuild )); then
+    echo "Source files are newer than the local binaries. Rebuilding..."
     build_project
   fi
 }
