@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LAB Control Center</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div><p class="eyebrow">LOCAL NETWORK / LAB ENVIRONMENT</p><h1>LAB Control Center</h1></div>
+      <div class="connection"><span class="dot"></span> API connected</div>
+    </header>
+    <section class="stats">
+      <article class="stat"><span>Total agents</span><strong id="total">—</strong></article>
+      <article class="stat"><span>Online</span><strong id="online" class="green">—</strong></article>
+      <article class="stat"><span>Offline</span><strong id="offline">—</strong></article>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><div><p class="eyebrow">INVENTORY</p><h2>Registered agents</h2></div><button id="refresh">Refresh</button></div>
+      <div class="table-wrap">
+        <table><thead><tr><th>Agent</th><th>Hostname</th><th>Platform</th><th>Address</th><th>Status</th><th>Last seen</th></tr></thead>
+          <tbody id="agents"><tr><td colspan="6" class="empty">Waiting for agents...</td></tr></tbody>
+        </table>
+      </div>
+      <p class="footnote">This dashboard is read-only. Agents report identity and heartbeat data; no remote command execution is implemented.</p>
+    </section>
+    <footer>LAB Control Center <span>v0.2.0 · LAN only</span></footer>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
