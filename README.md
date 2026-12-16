@@ -1,6 +1,6 @@
 # LAB Dashboard
 
-[![CI](https://github.com/S3RGI09/LAB-Dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/S3RGI09/LAB-Dashboard/actions/workflows/ci.yml)
+[![CI](https://github.com/S3RGI09/LAB-Dashboard/actions/workflows/build.yml/badge.svg)](https://github.com/S3RGI09/LAB-Dashboard/actions/workflows/build.yml)
 
 **A local-network Linux agent inventory, telemetry and diagnostics dashboard.**
 
