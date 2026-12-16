@@ -29,7 +29,7 @@ const (
 )
 
 var allowedDiagnostics = map[string]bool{
-	"status": true, "uptime": true, "memory": true, "disk": true, "processes": true,
+	"status": true, "uptime": true, "memory": true, "disk": true, "processes": true, "ports": true, "services": true,
 }
 
 type Agent struct {
@@ -53,6 +53,19 @@ type Message struct {
 	RequestID string `json:"request_id,omitempty"`
 	Output string `json:"output,omitempty"`
 }
+type MetricsSample struct {
+	AgentID string `json:"agent_id"`
+	Timestamp time.Time `json:"timestamp"`
+	CPUPercent float64 `json:"cpu_percent"`
+	MemTotalMB uint64 `json:"mem_total_mb"`
+	MemUsedMB uint64 `json:"mem_used_mb"`
+	DiskTotalGB uint64 `json:"disk_total_gb"`
+	DiskUsedGB uint64 `json:"disk_used_gb"`
+	NetRXBytes uint64 `json:"net_rx_bytes"`
+	NetTXBytes uint64 `json:"net_tx_bytes"`
+	RXRate float64 `json:"rx_bytes_sec"`
+	TXRate float64 `json:"tx_bytes_sec"`
+}
 type Diagnostic struct {
 	ID string `json:"id"`
 	AgentID string `json:"agent_id"`
@@ -68,6 +81,7 @@ type Server struct {
 	agents map[string]Agent
 	pending map[string][]Diagnostic
 	diagnostics map[string]Diagnostic
+	lastMetrics map[string]MetricsSample
 	tcpPort int
 	token string
 }
@@ -83,13 +97,16 @@ func main() {
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(`PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS agents (
 	 id TEXT PRIMARY KEY, hostname TEXT NOT NULL, os TEXT NOT NULL, arch TEXT NOT NULL,
-	 remote_addr TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL)`); err != nil { log.Fatal(err) }
-	s := &Server{db:db, agents:make(map[string]Agent), pending:make(map[string][]Diagnostic), diagnostics:make(map[string]Diagnostic), tcpPort:tcpPort, token:token}
+	 remote_addr TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL);
+	CREATE TABLE IF NOT EXISTS metrics (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, ts TEXT NOT NULL, cpu REAL NOT NULL, mem_total INTEGER NOT NULL, mem_used INTEGER NOT NULL, disk_total INTEGER NOT NULL, disk_used INTEGER NOT NULL, rx INTEGER NOT NULL, tx INTEGER NOT NULL);
+	CREATE INDEX IF NOT EXISTS idx_metrics_agent_ts ON metrics(agent_id, ts)`); err != nil { log.Fatal(err) }
+	s := &Server{db:db, agents:make(map[string]Agent), pending:make(map[string][]Diagnostic), diagnostics:make(map[string]Diagnostic), lastMetrics:make(map[string]MetricsSample), tcpPort:tcpPort, token:token}
 	if err := s.loadAgents(); err != nil { log.Fatal(err) }
 	go s.discoveryBroadcaster(); go s.markOfflineLoop(); go s.tcpListener(listenAddr)
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir("server/web")))
 	mux.HandleFunc("/api/agents", s.handleAgents)
+	mux.HandleFunc("/api/metrics", s.handleMetrics)
 	mux.HandleFunc("/api/agents/", s.handleAgentDiagnostics)
 	mux.HandleFunc("/api/diagnostics/", s.handleDiagnosticResult)
 	mux.HandleFunc("/api/health", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, map[string]string{"status":"ok","version":"0.4.0"}) })
@@ -130,9 +147,10 @@ func (s *Server) handleAgent(conn net.Conn) {
 			if err!=nil{log.Printf("Database write: %v",err);return}; log.Printf("Agent registered: %s (%s)",a.ID,remote)
 			if writeReply(conn,map[string]string{"type":"REGISTER_ACK"})!=nil{return}
 		case "HEARTBEAT":
-			s.mu.Lock(); a,ok:=s.agents[m.ID]; if ok{a.Status="online";a.LastSeen=now;a.RemoteAddr=remote;s.agents[m.ID]=a}; s.mu.Unlock()
+			s.mu.Lock(); a,ok:=s.agents[m.ID]; if ok{a.Status="online";a.LastSeen=now;a.RemoteAddr=remote;s.agents[m.ID]=a}; previous,hasPrevious:=s.lastMetrics[m.ID]; sample:=MetricsSample{AgentID:m.ID,Timestamp:now,CPUPercent:m.CPUPercent,MemTotalMB:m.MemTotalMB,MemUsedMB:m.MemUsedMB,DiskTotalGB:m.DiskTotalGB,DiskUsedGB:m.DiskUsedGB,NetRXBytes:m.NetRXBytes,NetTXBytes:m.NetTXBytes}; if hasPrevious&&now.After(previous.Timestamp){seconds:=now.Sub(previous.Timestamp).Seconds();if seconds>0&&sample.NetRXBytes>=previous.NetRXBytes&&sample.NetTXBytes>=previous.NetTXBytes{sample.RXRate=float64(sample.NetRXBytes-previous.NetRXBytes)/seconds;sample.TXRate=float64(sample.NetTXBytes-previous.NetTXBytes)/seconds}};s.lastMetrics[m.ID]=sample;s.mu.Unlock()
 			if !ok{_ = writeReply(conn,map[string]string{"type":"ERROR"});return}
 			if _,err=s.db.Exec(`UPDATE agents SET remote_addr=?,last_seen=? WHERE id=?`,remote,now.Format(time.RFC3339Nano),m.ID);err!=nil{return}
+			if m.MemTotalMB>0 { if _,err=s.db.Exec(`INSERT INTO metrics(agent_id,ts,cpu,mem_total,mem_used,disk_total,disk_used,rx,tx) VALUES(?,?,?,?,?,?,?,?,?)`,m.ID,now.Format(time.RFC3339Nano),m.CPUPercent,m.MemTotalMB,m.MemUsedMB,m.DiskTotalGB,m.DiskUsedGB,m.NetRXBytes,m.NetTXBytes);err!=nil{log.Printf("Metrics write: %v",err)} }
 			reply:=map[string]string{"type":"HEARTBEAT_ACK"}
 			s.mu.Lock(); queue:=s.pending[m.ID]; if len(queue)>0 { d:=queue[0]; s.pending[m.ID]=queue[1:]; reply["action"]=d.Action; reply["request_id"]=d.ID }; s.mu.Unlock()
 			if writeReply(conn,reply)!=nil{return}
@@ -156,6 +174,17 @@ func (s *Server) markOfflineLoop() {
 }
 func (s *Server) handleAgents(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodGet{http.Error(w,"method not allowed",405);return};s.mu.RLock();out:=make([]Agent,0,len(s.agents));for _,a:=range s.agents{out=append(out,a)};s.mu.RUnlock();sort.Slice(out,func(i,j int)bool{return out[i].ID<out[j].ID});writeJSON(w,out)
+}
+func (s *Server) handleMetrics(w http.ResponseWriter,r *http.Request) {
+	if r.Method!=http.MethodGet { http.Error(w,"method not allowed",405);return }
+	agentID:=r.URL.Query().Get("agent_id");if agentID=="" { http.Error(w,"agent_id is required",400);return }
+	limit:=300;if raw:=r.URL.Query().Get("limit");raw!="" { if n,e:=strconv.Atoi(raw);e==nil&&n>0&&n<=1000 { limit=n } }
+	rows,err:=s.db.Query(`SELECT ts,cpu,mem_total,mem_used,disk_total,disk_used,rx,tx FROM metrics WHERE agent_id=? ORDER BY id DESC LIMIT ?`,agentID,limit);if err!=nil{http.Error(w,"metrics unavailable",500);return};defer rows.Close()
+	out:=make([]MetricsSample,0);var prevRX,prevTX uint64;var prevTime time.Time
+	for rows.Next(){var v MetricsSample;var ts string;if err:=rows.Scan(&ts,&v.CPUPercent,&v.MemTotalMB,&v.MemUsedMB,&v.DiskTotalGB,&v.DiskUsedGB,&v.NetRXBytes,&v.NetTXBytes);err!=nil{http.Error(w,"metrics read failed",500);return};v.AgentID=agentID;v.Timestamp,_=time.Parse(time.RFC3339Nano,ts);if !prevTime.IsZero()&&prevTime.After(v.Timestamp){sec:=prevTime.Sub(v.Timestamp).Seconds();if sec>0&&prevRX>=v.NetRXBytes&&prevTX>=v.NetTXBytes{v.RXRate=float64(prevRX-v.NetRXBytes)/sec;v.TXRate=float64(prevTX-v.NetTXBytes)/sec}};prevRX=v.NetRXBytes;prevTX=v.NetTXBytes;prevTime=v.Timestamp;out=append(out,v)}
+	if err:=rows.Err();err!=nil{http.Error(w,"metrics read failed",500);return}
+	for i,j:=0,len(out)-1;i<j;i,j=i+1,j-1{out[i],out[j]=out[j],out[i]}
+	writeJSON(w,out)
 }
 func (s *Server) handleAgentDiagnostics(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodPost{http.Error(w,"method not allowed",405);return}
