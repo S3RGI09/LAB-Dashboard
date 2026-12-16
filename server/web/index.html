@@ -1,63 +1,11 @@
 <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b1020">
-  <meta name="description" content="A lightweight local dashboard for monitoring LAB agents and running safe system diagnostics.">
-  <title>LAB Control Center</title>
-  <link rel="stylesheet" href="/style.css">
-</head>
-<body>
-  <main class="shell">
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark">L</div>
-        <div><p class="eyebrow">LOCAL NETWORK</p><h1>LAB <span>Control Center</span></h1></div>
-      </div>
-      <div class="connection"><span class="dot" id="api-dot"></span><span id="api-state">Connecting…</span></div>
-    </header>
-
-    <section class="welcome">
-      <div><p class="eyebrow">OVERVIEW</p><h2>Your machines, at a glance.</h2><p class="muted">Select a device to inspect it and run a diagnostic.</p></div>
-      <button id="refresh" class="button button-secondary" type="button"><span aria-hidden="true">↻</span> Refresh</button>
-    </section>
-
-    <section class="stats" aria-label="Agent summary">
-      <article class="stat"><span class="stat-label">Total devices</span><strong id="total">—</strong></article>
-      <article class="stat"><span class="stat-label">Online</span><strong id="online" class="green">—</strong></article>
-      <article class="stat"><span class="stat-label">Offline</span><strong id="offline">—</strong></article>
-    </section>
-
-    <section class="panel inventory">
-      <div class="panel-heading"><div><p class="eyebrow">DEVICES</p><h2>Agent inventory</h2></div><span class="live-label"><span class="live-dot"></span> Live updates</span></div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Device</th><th>Platform</th><th>Address</th><th>Status</th><th>Last seen</th><th></th></tr></thead>
-          <tbody id="agents"><tr><td colspan="6" class="empty">Waiting for agents…</td></tr></tbody>
-        </table>
-      </div>
-      <p class="footnote" id="updated" aria-live="polite">Not updated yet</p>
-    </section>
-
-    <section class="panel device-panel" id="device-panel" hidden>
-      <div class="panel-heading"><div><p class="eyebrow">DEVICE DETAILS</p><h2 id="selected-name">Select a device</h2><p class="muted small" id="selected-meta"></p></div><span id="selected-status" class="status offline">Offline</span></div>
-      <div class="diagnostics-heading"><div><h3>Quick diagnostics</h3><p class="muted small">Safe, predefined checks. No remote shell or arbitrary commands.</p></div></div>
-      <div class="diagnostic-actions">
-        <button class="button diagnostic" data-action="status">System status</button>
-        <button class="button diagnostic" data-action="uptime">Uptime</button>
-        <button class="button diagnostic" data-action="memory">Memory</button>
-        <button class="button diagnostic" data-action="disk">Disk</button>
-        <button class="button diagnostic" data-action="processes">Processes</button>
-      </div>
-      <div class="output-wrap">
-        <div class="output-top"><span>DIAGNOSTIC OUTPUT</span><span id="diagnostic-state">Ready</span></div>
-        <pre id="diagnostic-output" aria-live="polite">Choose a diagnostic above to get started.</pre>
-      </div>
-    </section>
-
-    <footer><span>LAB Control Center</span><span>v0.4.0 · Local-first</span></footer>
-  </main>
-  <script src="/app.js"></script>
-</body>
-</html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0b1020"><meta name="description" content="A lightweight local dashboard for monitoring LAB agents and running safe system diagnostics."><title>LAB Control Center</title><link rel="stylesheet" href="/style.css"></head>
+<body><main class="shell">
+<header class="topbar"><div class="brand"><div class="brand-mark">L</div><div><p class="eyebrow">LOCAL NETWORK</p><h1>LAB <span>Control Center</span></h1></div></div><div class="connection"><span class="dot" id="api-dot"></span><span id="api-state">Connecting…</span></div></header>
+<section class="welcome"><div><p class="eyebrow">OVERVIEW</p><h2>Your machines, at a glance.</h2><p class="muted">Everything important, without the clutter.</p></div><button id="refresh" class="button button-secondary" type="button"><span aria-hidden="true">↻</span> Refresh</button></section>
+<section class="stats" aria-label="Agent summary"><article class="stat"><span class="stat-label">Total devices</span><strong id="total">—</strong><span class="stat-hint">Registered agents</span></article><article class="stat"><span class="stat-label">Online</span><strong id="online" class="green">—</strong><span class="stat-hint">Currently connected</span></article><article class="stat"><span class="stat-label">Offline</span><strong id="offline">—</strong><span class="stat-hint">Not responding</span></article></section>
+<section class="insights" aria-label="Network charts"><article class="panel insight-card"><div class="panel-heading"><div><p class="eyebrow">FLEET HEALTH</p><h2>Device availability</h2></div></div><div class="health-content"><div class="donut" id="health-donut"><div class="donut-center"><strong id="health-percent">—</strong><span>online</span></div></div><div class="legend"><div><i class="legend-dot good"></i><span>Online</span><strong id="legend-online">—</strong></div><div><i class="legend-dot bad"></i><span>Offline</span><strong id="legend-offline">—</strong></div></div></div></article>
+<article class="panel insight-card"><div class="panel-heading"><div><p class="eyebrow">RECENT ACTIVITY</p><h2>Online devices</h2></div><span class="chart-note">Last few minutes</span></div><div id="activity-chart" class="activity-chart" role="img" aria-label="Recent online device count"></div><div class="chart-axis"><span>Earlier</span><span>Now</span></div></article></section>
+<section class="panel inventory"><div class="panel-heading inventory-heading"><div><p class="eyebrow">DEVICES</p><h2>Agent inventory</h2></div><div class="inventory-tools"><span class="live-label"><span class="live-dot"></span> Live updates</span><input id="agent-search" class="search" type="search" placeholder="Filter devices…" aria-label="Filter devices"></div></div><div class="table-wrap"><table><thead><tr><th>Device</th><th>Platform</th><th>Address</th><th>Status</th><th>Last seen</th><th></th></tr></thead><tbody id="agents"><tr><td colspan="6" class="empty">Waiting for agents…</td></tr></tbody></table></div><p class="footnote" id="updated" aria-live="polite">Not updated yet</p></section>
+<section class="panel device-panel" id="device-panel" hidden><div class="panel-heading"><div><p class="eyebrow">DEVICE DETAILS</p><h2 id="selected-name">Select a device</h2><p class="muted small" id="selected-meta"></p></div><span id="selected-status" class="status offline">Offline</span></div><div class="diagnostics-heading"><div><h3>Quick diagnostics</h3><p class="muted small">Safe, predefined checks. No remote shell or arbitrary commands.</p></div></div><div class="diagnostic-actions"><button class="button diagnostic" data-action="status">System status</button><button class="button diagnostic" data-action="uptime">Uptime</button><button class="button diagnostic" data-action="memory">Memory</button><button class="button diagnostic" data-action="disk">Disk</button><button class="button diagnostic" data-action="processes">Processes</button></div><div class="output-wrap"><div class="output-top"><span>DIAGNOSTIC OUTPUT</span><span id="diagnostic-state">Ready</span></div><pre id="diagnostic-output" aria-live="polite">Choose a diagnostic above to get started.</pre></div><div class="history-wrap"><div class="history-heading"><h3>Recent checks</h3><button id="clear-history" class="text-button" type="button">Clear</button></div><ul id="diagnostic-history" class="history-list"><li class="history-empty">No diagnostics run in this session.</li></ul></div></section>
+<footer><span>LAB Control Center</span><span>v0.4.0 · Local-first</span></footer></main><script src="/app.js"></script></body></html>
