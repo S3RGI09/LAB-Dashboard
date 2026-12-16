@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 const state = { agents: [], selectedId: null, requestTimer: null, refreshing: false, onlineHistory: [], diagnostics: [], metrics: [], metricsLoading: false };
-const labels = { status:"System status", uptime:"Uptime", memory:"Memory", disk:"Disk", processes:"Processes", ports:"Port scan", services:"Service processes" };
+const labels = { status:"System status", uptime:"Uptime", memory:"Memory", disk:"Disk", processes:"Processes", ports:"Port scan", services:"Services", network:"Network interfaces", neighbors:"LAN neighbors", ping:"Ping", traceroute:"Traceroute" };
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function time(v){if(!v)return "—";const d=new Date(v);return Number.isNaN(d.getTime())?"—":d.toLocaleString();}
 function selected(){return state.agents.find(a=>a.id===state.selectedId);}
@@ -29,6 +29,17 @@ async function loadMetrics(){
  }catch{$("metrics-updated").textContent="Telemetry not available yet";}finally{state.metricsLoading=false;}
 }
 const wellKnownPorts={20:"FTP-DATA",21:"FTP",22:"SSH",23:"TELNET",25:"SMTP",53:"DNS",67:"DHCP",68:"DHCP",69:"TFTP",80:"HTTP",110:"POP3",111:"RPCBIND",123:"NTP",135:"MS-RPC",137:"NETBIOS-NS",138:"NETBIOS-DGM",139:"NETBIOS-SSN",143:"IMAP",161:"SNMP",162:"SNMP-TRAP",179:"BGP",389:"LDAP",443:"HTTPS",445:"SMB",465:"SMTPS",514:"SYSLOG",587:"SMTP-SUBMISSION",631:"IPP",636:"LDAPS",993:"IMAPS",995:"POP3S",1433:"MS-SQL",1521:"ORACLE",2049:"NFS",2375:"DOCKER",2376:"DOCKER-TLS",3000:"DEV-HTTP",3306:"MYSQL",3389:"RDP",5432:"POSTGRESQL",5900:"VNC",6379:"REDIS",8000:"HTTP-ALT",8080:"HTTP-ALT",8443:"HTTPS-ALT",9000:"LAB/TCP",9090:"PROMETHEUS",9200:"ELASTICSEARCH",27017:"MONGODB"};
+function renderDiagnostic(action,output){
+ const panel=$("diagnostic-output");
+ const lines=String(output||"").split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean);
+ const heading=labels[action]||"Diagnostic";
+ const rows=lines.map((line,i)=>{
+  const parts=line.split(/\\s{2,}/);
+  const primary=parts.shift()||line;
+  return '<article class="result-row"><span class="result-index">'+String(i+1).padStart(2,"0")+'</span><div><strong>'+esc(primary)+'</strong>'+(parts.length?'<small>'+esc(parts.join(" · "))+'</small>':"")+'</div></article>';
+ }).join("");
+ panel.innerHTML='<div class="result-heading"><span>'+esc(heading)+'</span><small>'+lines.length+' entries</small></div><div class="result-list">'+(rows||'<p class="result-empty">No data returned.</p>')+'</div>';
+}
 function renderPorts(output){
  const unique=new Map();
  String(output||"").split(/\r?\n/).forEach(line=>{
@@ -75,11 +86,11 @@ async function run(action){
  const out=$("diagnostic-output"),status=$("diagnostic-state"),record={label:labels[action],device:a.hostname||a.id,time:new Date().toLocaleTimeString(),result:"Pending"};
  document.querySelectorAll(".diagnostic").forEach(b=>b.disabled=true);$("ports-panel").hidden=true;$("output-wrap").hidden=false;out.textContent="Running "+labels[action]+"…";status.textContent="Sending request";
  try{
-  const response=await fetch("/api/agents/"+encodeURIComponent(a.id)+"/diagnostics",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:action})});
+  const response=await fetch("/api/agents/"+encodeURIComponent(a.id)+"/diagnostics",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:action,target:$("network-target").value.trim()})});
   if(!response.ok)throw Error((await response.text())||"Request failed ("+response.status+")");const d=await response.json(),started=Date.now();status.textContent="Waiting for agent";
   const poll=async()=>{
    try{const rr=await fetch("/api/diagnostics/"+encodeURIComponent(d.id),{cache:"no-store"});if(!rr.ok)throw Error("Could not retrieve diagnostic result");const result=await rr.json();
-    if(result.status==="complete"){if(action==="ports"){$("output-wrap").hidden=true;$("ports-panel").hidden=false;renderPorts(result.output);}else{out.textContent=result.output||"The agent returned no output.";}status.textContent="Completed · "+labels[action];record.result="Complete";return;}
+    if(result.status==="complete"){if(action==="ports"){$("output-wrap").hidden=true;$("ports-panel").hidden=false;renderPorts(result.output);}else{renderDiagnostic(action,result.output||"");}status.textContent="Completed · "+labels[action];record.result="Complete";return;}
     if(Date.now()-started>30000){$("ports-panel").hidden=true;$("output-wrap").hidden=false;status.textContent="Timed out";out.textContent="No response received within 30 seconds. Check that the agent is still connected.";record.result="Timed out";return;}
     state.requestTimer=setTimeout(poll,900);
    }catch(e){$("ports-panel").hidden=true;$("output-wrap").hidden=false;status.textContent="Could not retrieve result";out.textContent=e.message;record.result="Failed";}
