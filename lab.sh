@@ -264,8 +264,8 @@ main() {
   while true; do
     read_menu_key || continue
     case "$REPLY" in
-      UP) (( SELECTED > 0 )) && ((SELECTED-=1)) ;;
-      DOWN) (( SELECTED < ${#MENU_ITEMS[@]}-1 )) && ((SELECTED+=1)) ;;
+      UP) if (( SELECTED > 0 )); then SELECTED=$((SELECTED - 1)); fi ;;
+      DOWN) if (( SELECTED < ${#MENU_ITEMS[@]}-1 )); then SELECTED=$((SELECTED + 1)); fi ;;
       ENTER)
         run_selected "$SELECTED" || {
           result=$?
