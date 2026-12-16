@@ -1,6 +1,6 @@
 # LAB Control Center v0.4.0
 
-A lightweight LAN agent inventory and diagnostics lab written in Go and C. The project is designed to be simple to build, run, and understand.
+A lightweight LAN agent inventory and diagnostics lab written in Go and C. Designed to be simple to build, run, and understand.
 
 ## Features
 
@@ -8,24 +8,28 @@ A lightweight LAN agent inventory and diagnostics lab written in Go and C. The p
 - Persistent agent identity and SQLite-backed device inventory.
 - Shared-secret authentication for agent registration and heartbeat messages.
 - Live web dashboard with online/offline status and device selection.
+- Fleet-health donut chart and a live online-device activity trend.
+- Device search/filter and recent diagnostic history for the current browser session.
 - One-click, allowlisted diagnostics: system status, uptime, memory, disk, and process count.
-- Local Bash launcher to build, start, inspect, and stop the server and agent.
+- Bash launcher for building, starting, stopping, and updating the project.
 - No arbitrary shell, remote command execution, file transfer, stealth, or propagation.
 
 ## Quick start (Linux)
 
-Requirements: Go 1.23+, GCC, OpenSSL, and access to the project network.
-
-From the project root:
+Requirements: Go 1.23+, GCC, OpenSSL, Git, and access to the project network.
 
 ```bash
 chmod +x lab.sh
 ./lab.sh
 ```
 
-Choose **4) Start both**. The launcher builds the server and agent, creates a local random secret in `.lab-secret`, and starts both services. The secret, runtime logs, PID files, and build output are excluded from Git.
+Choose **4) Start both**. The launcher builds the server and agent, creates a local random secret in `.lab-secret`, and starts both services. Open **http://127.0.0.1:8080**.
 
-Open **http://127.0.0.1:8080**. Select your device to see its details and run a diagnostic. Choose **7) Stop server and agent** when finished.
+Choose **8) Update from GitHub and rebuild** to run `git pull --ff-only origin main`, download Go dependencies, rebuild the binaries, and restart whichever services were already running. The update uses fast-forward-only pulls, so it will stop rather than overwrite local Git changes.
+
+Choose **7) Stop server and agent** when finished.
+
+The secret, runtime logs, PID files, and build output are excluded from Git.
 
 ## Add another Linux machine
 
@@ -40,27 +44,17 @@ Allow UDP port **39001** for discovery and TCP port **9000** between the machine
 
 ## Manual build
 
-From the project root:
-
 ```bash
-go mod tidy
+go mod download
 go build -o lab-server ./server
 gcc -Wall -Wextra -O2 -o lab-agent agent/agent.c
 ```
 
-Set the same random secret (at least 24 characters) in the server and every agent:
-
-```bash
-export LAB_SHARED_TOKEN="$(openssl rand -hex 32)"
-```
-
-For multiple machines, generate it once and securely share that same value; do not generate a different value on each machine.
-
-Run the server with `./lab-server` and each agent with `./lab-agent`.
+Set the same random secret (at least 24 characters) in the server and every agent. Generate it once and securely share that same value; do not generate a different value on each machine.
 
 ## Dashboard and diagnostics
 
-The dashboard refreshes device inventory automatically. Select an online device and choose one of the predefined checks:
+The dashboard refreshes device inventory every four seconds. Select an online device and choose one of the predefined checks:
 
 - **System status** — basic agent/system status.
 - **Uptime** — time since boot.
@@ -68,7 +62,7 @@ The dashboard refreshes device inventory automatically. Select an online device 
 - **Disk** — filesystem usage.
 - **Processes** — process count.
 
-The dashboard is bound to localhost by default. Diagnostics are deliberately restricted to this fixed allowlist; there is no general-purpose command runner.
+The fleet-health chart shows the current online/offline split. The activity chart records online-device counts while the dashboard is open; it is a live session trend, not historical server-side telemetry. Diagnostic history is also kept in the current browser session only.
 
 ## API
 
