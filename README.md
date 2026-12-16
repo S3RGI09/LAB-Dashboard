@@ -1,4 +1,4 @@
-# LAB Control Center v0.3.0
+# LAB Control Center v0.3.1
 
 A small LAN-only agent inventory lab written in Go and C. All project-facing text, logs, comments, and documentation are in English.
 
@@ -9,7 +9,7 @@ A small LAN-only agent inventory lab written in Go and C. All project-facing tex
 - Shared-secret authentication for registration and heartbeat messages.
 - Go TCP server with concurrent client handling and SQLite persistence.
 - Bounded newline-delimited JSON messages and connection deadlines.
-- Read-only dashboard with live inventory and online/offline status.
+- Live read-only dashboard with inventory, online/offline status, API state, and last refresh time.
 - No infection, exploitation, propagation, stealth, arbitrary command execution, remote shell, or file transfer.
 
 ## Requirements
@@ -22,7 +22,7 @@ A small LAN-only agent inventory lab written in Go and C. All project-facing tex
 
 ## 1. Configure a shared secret
 
-Generate a random secret of at least 24 characters. For example:
+Generate a random secret of at least 24 characters:
 
 ```bash
 openssl rand -hex 32
@@ -34,7 +34,7 @@ Set the same value in the server and each agent environment. Do not commit it to
 export LAB_SHARED_TOKEN='paste-your-generated-secret-here'
 ```
 
-The server refuses to start without this variable. The agent refuses to start if it is missing or too short.
+The server and agent both refuse to start if the variable is missing or too short.
 
 ## 2. Build
 
@@ -67,24 +67,16 @@ Optional configuration:
 LAB_TCP_PORT=9000 LAB_HTTP_ADDR=127.0.0.1:8080 LAB_DB_PATH=lab-control-center.db ./lab-server
 ```
 
-To view the dashboard from another LAN device, bind it to the server's LAN address (and restrict access with your firewall):
-
-```bash
-LAB_HTTP_ADDR=192.168.1.10:8080 ./lab-server
-```
-
 ## 4. Run agents
 
-On each VM, export the same shared secret and run:
+On each VM, export the same secret and run:
 
 ```bash
 export LAB_SHARED_TOKEN='the-same-generated-secret'
 ./lab-agent
 ```
 
-The first run creates a UUID in `~/.config/lab-control-center/agent-id`. Later runs reuse it. To deliberately register a VM as a new agent, remove that file while the agent is stopped; a new identity will be generated on the next run.
-
-The agent discovers the server, connects, registers, and sends a heartbeat every ten seconds. Stop it with `Ctrl+C`.
+The first run creates a persistent agent ID. The agent discovers the server, registers, and sends a heartbeat every ten seconds. Stop it with `Ctrl+C`.
 
 ## Network notes
 
@@ -94,17 +86,15 @@ Discovery is limited to one IPv4 broadcast domain. It may not cross VLANs or rou
 
 This is an educational lab prototype, not a production remote-management system.
 
-- The shared secret authenticates messages, but the TCP connection is **not encrypted**. Anyone able to capture traffic on the LAN may be able to observe the secret. Use only on an isolated, trusted lab network.
-- UDP discovery is unauthenticated. It only advertises a server address; it is not proof of server identity.
-- The dashboard is read-only and binds to localhost by default. If you expose it on the LAN, restrict access with a firewall.
+- The shared secret authenticates messages, but the TCP connection is **not encrypted**. Use only on an isolated, trusted lab network.
+- UDP discovery is unauthenticated. It advertises a server address; it does not prove server identity.
+- The dashboard binds to localhost by default. If you expose it on the LAN, restrict access with a firewall.
 - Do not expose the dashboard, TCP listener, or discovery service to the public Internet.
 - The shared secret is common to all agents; this version does not provide per-agent credentials or revocation.
-
-For a stronger next iteration, use TLS with certificate verification and unique per-agent credentials. Do not treat the shared token or discovery broadcast as a substitute for transport encryption.
 
 ## API
 
 - `GET /api/health`
 - `GET /api/agents`
 
-The agent protocol intentionally supports only `REGISTER` and `HEARTBEAT`. There are no remote command, shell, upload, download, or execution endpoints.
+The agent protocol supports only `REGISTER` and `HEARTBEAT`. There are no remote command, shell, upload, download, or execution endpoints.
