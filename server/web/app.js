@@ -28,11 +28,24 @@ async function loadMetrics(){
   $("metrics-updated").textContent="Sampled "+new Date(last.timestamp).toLocaleTimeString();
  }catch{$("metrics-updated").textContent="Telemetry not available yet";}finally{state.metricsLoading=false;}
 }
-const wellKnownPorts={20:"FTP-DATA",21:"FTP",22:"SSH",23:"TELNET",25:"SMTP",53:"DNS",67:"DHCP",68:"DHCP",69:"TFTP",80:"HTTP",110:"POP3",111:"RPCBIND",123:"NTP",135:"MS-RPC",137:"NETBIOS-NS",138:"NETBIOS-DGM",139:"NETBIOS-SSN",143:"IMAP",161:"SNMP",162:"SNMP-TRAP",179:"BGP",389:"LDAP",443:"HTTPS",445:"SMB",465:"SMTPS",514:"SYSLOG",587:"SMTP-SUBMISSION",631:"IPP",636:"LDAPS",993:"IMAPS",995:"POP3S",1433:"MS-SQL",1521:"ORACLE",2049:"NFS",2375:"DOCKER",2376:"DOCKER-TLS",3000:"DEV-HTTP",3306:"MYSQL",3389:"RDP",5432:"POSTGRESQL",5900:"VNC",6379:"REDIS",8000:"HTTP-ALT",8080:"HTTP-PROXY",8443:"HTTPS-ALT",9000:"LAB/TCP",9090:"PROMETHEUS",9200:"ELASTICSEARCH",27017:"MONGODB"};
+const wellKnownPorts={20:"FTP-DATA",21:"FTP",22:"SSH",23:"TELNET",25:"SMTP",53:"DNS",67:"DHCP",68:"DHCP",69:"TFTP",80:"HTTP",110:"POP3",111:"RPCBIND",123:"NTP",135:"MS-RPC",137:"NETBIOS-NS",138:"NETBIOS-DGM",139:"NETBIOS-SSN",143:"IMAP",161:"SNMP",162:"SNMP-TRAP",179:"BGP",389:"LDAP",443:"HTTPS",445:"SMB",465:"SMTPS",514:"SYSLOG",587:"SMTP-SUBMISSION",631:"IPP",636:"LDAPS",993:"IMAPS",995:"POP3S",1433:"MS-SQL",1521:"ORACLE",2049:"NFS",2375:"DOCKER",2376:"DOCKER-TLS",3000:"DEV-HTTP",3306:"MYSQL",3389:"RDP",5432:"POSTGRESQL",5900:"VNC",6379:"REDIS",8000:"HTTP-ALT",8080:"HTTP-ALT",8443:"HTTPS-ALT",9000:"LAB/TCP",9090:"PROMETHEUS",9200:"ELASTICSEARCH",27017:"MONGODB"};
 function renderPorts(output){
- const rows=String(output||"").split(/\\r?\\n/).map(line=>{const m=line.match(/^(TCP6?|UDP6?) port (\\d+)$/i);if(!m)return null;const proto=m[1].toUpperCase().startsWith("TCP")?"TCP":"UDP",port=Number(m[2]);return {port,proto,service:wellKnownPorts[port]||"Unknown",state:proto==="TCP"?"LISTEN":"BOUND"};}).filter(Boolean).sort((a,b)=>a.port-b.port||a.proto.localeCompare(b.proto));
- if(!rows.length)return '<p class="ports-empty">'+esc(output||"No listening ports detected.")+'</p>';
- return '<div class="ports-summary"><strong>'+rows.length+'</strong> listening / bound sockets <span>·</span> local device inventory</div><div class="ports-table-wrap"><table class="ports-table"><thead><tr><th>PORT</th><th>PROTO</th><th>SERVICE</th><th>STATE</th></tr></thead><tbody>'+rows.map(r=>'<tr><td class="port-number">'+r.port+'</td><td><span class="protocol-tag">'+r.proto+'</span></td><td>'+esc(r.service)+'</td><td><span class="port-state '+(r.proto==="TCP"?"tcp-state":"udp-state")+'">'+(r.proto==="TCP"?"LISTENING":"BOUND")+'</span></td></tr>').join("")+'</tbody></table></div><p class="ports-note">Only sockets currently listening (TCP) or bound (UDP) are shown. Service names are identified by their well-known port; this is not a remote Nmap scan.</p>';
+ const unique=new Map();
+ String(output||"").split(/\r?\n/).forEach(line=>{
+  const match=line.trim().match(/^(TCP6?|UDP6?)\s+port\s+(\d+)$/i);
+  if(!match)return;
+  const proto=match[1].toUpperCase().startsWith("TCP")?"TCP":"UDP";
+  const port=Number(match[2]);
+  if(!port||port>65535)return;
+  const key=proto+":"+port;
+  if(!unique.has(key))unique.set(key,{port,proto,service:wellKnownPorts[port]||"Other / custom",state:proto==="TCP"?"LISTENING":"BOUND"});
+ });
+ const rows=[...unique.values()].sort((a,b)=>a.port-b.port||a.proto.localeCompare(b.proto));
+ $("ports-count").textContent=rows.length;
+ $("ports-tbody").innerHTML=rows.length?rows.map(r=>'<tr><td class="port-number">'+r.port+'</td><td><span class="protocol-tag">'+r.proto+'</span></td><td>'+esc(r.service)+'</td><td><span class="port-state '+(r.proto==="TCP"?"tcp-state":"udp-state")+'">'+r.state+'</span></td></tr>').join(""):'<tr><td colspan="4" class="ports-empty-cell">No listening ports detected.</td></tr>';
+ $("ports-empty").hidden=rows.length>0;
+ $("ports-table-wrap").hidden=rows.length===0;
+ $("ports-note").textContent="Unique local listening TCP ports and bound UDP ports. Duplicate IPv4/IPv6 entries are combined. Service names are based on standard port assignments.";
 }
 function history(){
  $("diagnostic-history").innerHTML=state.diagnostics.length?state.diagnostics.slice(0,8).map(x=>'<li><span class="history-dot"></span><span><strong>'+esc(x.label)+'</strong><small>'+esc(x.device)+' · '+esc(x.time)+'</small></span><em>'+esc(x.result)+'</em></li>').join(""):'<li class="history-empty">No diagnostics run in this session.</li>';
@@ -56,22 +69,22 @@ async function refresh(){
  }catch{$("api-state").textContent="API unavailable";$("api-dot").classList.add("offline-dot");$("updated").textContent="Could not reach the server. Check that LAB is running.";}
  finally{state.refreshing=false;$("refresh").disabled=false;}
 }
-function select(id){state.selectedId=id;state.metrics=[];$("diagnostic-output").textContent="Choose a diagnostic above to get started.";$("diagnostic-state").textContent="Ready";render();$("device-panel").scrollIntoView({behavior:"smooth",block:"nearest"});}
+function select(id){state.selectedId=id;state.metrics=[];$("ports-panel").hidden=true;$("output-wrap").hidden=false;$("diagnostic-output").textContent="Choose a diagnostic above to get started.";$("diagnostic-state").textContent="Ready";render();$("device-panel").scrollIntoView({behavior:"smooth",block:"nearest"});}
 async function run(action){
  const a=selected();if(!a||a.status!=="online")return;if(state.requestTimer)clearTimeout(state.requestTimer);
  const out=$("diagnostic-output"),status=$("diagnostic-state"),record={label:labels[action],device:a.hostname||a.id,time:new Date().toLocaleTimeString(),result:"Pending"};
- document.querySelectorAll(".diagnostic").forEach(b=>b.disabled=true);out.textContent="Running "+labels[action]+"…";status.textContent="Sending request";
+ document.querySelectorAll(".diagnostic").forEach(b=>b.disabled=true);$("ports-panel").hidden=true;$("output-wrap").hidden=false;out.textContent="Running "+labels[action]+"…";status.textContent="Sending request";
  try{
   const response=await fetch("/api/agents/"+encodeURIComponent(a.id)+"/diagnostics",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:action})});
   if(!response.ok)throw Error((await response.text())||"Request failed ("+response.status+")");const d=await response.json(),started=Date.now();status.textContent="Waiting for agent";
   const poll=async()=>{
    try{const rr=await fetch("/api/diagnostics/"+encodeURIComponent(d.id),{cache:"no-store"});if(!rr.ok)throw Error("Could not retrieve diagnostic result");const result=await rr.json();
-    if(result.status==="complete"){if(action==="ports"){out.classList.add("ports-result");out.innerHTML=renderPorts(result.output);}else{out.classList.remove("ports-result");out.textContent=result.output||"The agent returned no output.";}status.textContent="Completed · "+labels[action];record.result="Complete";return;}
-    if(Date.now()-started>30000){status.textContent="Timed out";out.textContent="No response received within 30 seconds. Check that the agent is still connected.";record.result="Timed out";return;}
+    if(result.status==="complete"){if(action==="ports"){$("output-wrap").hidden=true;$("ports-panel").hidden=false;renderPorts(result.output);}else{out.textContent=result.output||"The agent returned no output.";}status.textContent="Completed · "+labels[action];record.result="Complete";return;}
+    if(Date.now()-started>30000){$("ports-panel").hidden=true;$("output-wrap").hidden=false;status.textContent="Timed out";out.textContent="No response received within 30 seconds. Check that the agent is still connected.";record.result="Timed out";return;}
     state.requestTimer=setTimeout(poll,900);
-   }catch(e){status.textContent="Could not retrieve result";out.textContent=e.message;record.result="Failed";}
+   }catch(e){$("ports-panel").hidden=true;$("output-wrap").hidden=false;status.textContent="Could not retrieve result";out.textContent=e.message;record.result="Failed";}
   };await poll();
- }catch(e){status.textContent="Request failed";out.textContent=e.message;record.result="Failed";}
+ }catch(e){$("ports-panel").hidden=true;$("output-wrap").hidden=false;status.textContent="Request failed";out.textContent=e.message;record.result="Failed";}
  finally{state.diagnostics.unshift(record);state.diagnostics=state.diagnostics.slice(0,8);history();document.querySelectorAll(".diagnostic").forEach(b=>b.disabled=!selected()||selected().status!=="online");}
 }
 $("agents").addEventListener("click",e=>{const row=e.target.closest("[data-agent-id]");if(row)select(row.dataset.agentId);});
