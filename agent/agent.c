@@ -83,7 +83,17 @@ static int send_register(int fd,const char *id,const char *token,const char *hos
     char line[MAX_LINE];int n=snprintf(line,sizeof(line),"{\"type\":\"REGISTER\",\"id\":\"%s\",\"token\":\"%s\",\"hostname\":\"%s\",\"os\":\"%s\",\"arch\":\"%s\"}\n",id,token,hostname,os,arch);
     return n<0||(size_t)n>=sizeof(line)?-1:send_all(fd,line,(size_t)n);
 }
-static int send_heartbeat(int fd,const char *id,const char *token){char line[512];int n=snprintf(line,sizeof(line),"{\"type\":\"HEARTBEAT\",\"id\":\"%s\",\"token\":\"%s\"}\n",id,token);return n<0||(size_t)n>=sizeof(line)?-1:send_all(fd,line,(size_t)n);}
+typedef struct { double cpu; unsigned long long mem_total,mem_used,disk_total,disk_used,rx,tx; } Metrics;
+static unsigned long long prev_total=0,prev_idle=0;
+static void collect_metrics(Metrics *m){
+ memset(m,0,sizeof(*m));
+ FILE *f=fopen("/proc/stat","r");if(f){char line[512];unsigned long long u=0,n=0,sy=0,id=0,iw=0,irq=0,si=0,st=0;
+  if(fgets(line,sizeof(line),f)){(void)sscanf(line,"cpu %llu %llu %llu %llu %llu %llu %llu %llu",&u,&n,&sy,&id,&iw,&irq,&si,&st);unsigned long long total=u+n+sy+id+iw+irq+si+st,idle=id+iw;if(prev_total&&total>prev_total){unsigned long long dt=total-prev_total,di=idle-prev_idle;m->cpu=100.0*(double)(dt-di)/(double)dt;}prev_total=total;prev_idle=idle;}fclose(f);}
+ f=fopen("/proc/meminfo","r");if(f){char line[256];unsigned long long total=0,avail=0;while(fgets(line,sizeof(line),f)){if(sscanf(line,"MemTotal: %llu kB",&total)==1)continue;if(sscanf(line,"MemAvailable: %llu kB",&avail)==1)continue;}fclose(f);m->mem_total=total/1024;m->mem_used=total>avail?(total-avail)/1024:0;}
+ struct statvfs v;if(statvfs("/",&v)==0){unsigned long long t=(unsigned long long)v.f_blocks*v.f_frsize,freeb=(unsigned long long)v.f_bavail*v.f_frsize;m->disk_total=t>>30;m->disk_used=(t-freeb)>>30;}
+ f=fopen("/proc/net/dev","r");if(f){char line[512];int row=0;while(fgets(line,sizeof(line),f)){if(row++<2)continue;char iface[64];unsigned long long rx=0,tx=0;if(sscanf(line," %63[^:]: %llu %*llu %*llu %*llu %*llu %*llu %*llu %*llu %llu",iface,&rx,&tx)==3&&strcmp(iface,"lo")!=0){m->rx+=rx;m->tx+=tx;}}fclose(f);}
+}
+static int send_heartbeat(int fd,const char *id,const char *token){Metrics m;collect_metrics(&m);char line[768];int n=snprintf(line,sizeof(line),"{\\"type\\":\\"HEARTBEAT\\",\\"id\\":\\"%s\\",\\"token\\":\\"%s\\",\\"cpu_percent\\":%.2f,\\"mem_total_mb\\":%llu,\\"mem_used_mb\\":%llu,\\"disk_total_gb\\":%llu,\\"disk_used_gb\\":%llu,\\"net_rx_bytes\\":%llu,\\"net_tx_bytes\\":%llu}\\n",id,token,m.cpu,m.mem_total,m.mem_used,m.disk_total,m.disk_used,m.rx,m.tx);return n<0||(size_t)n>=sizeof(line)?-1:send_all(fd,line,(size_t)n);}
 static int send_result(int fd,const char *id,const char *token,const char *request,const char *output){
     char escaped[2300],line[MAX_LINE];json_escape(output,escaped,sizeof(escaped));
     int n=snprintf(line,sizeof(line),"{\"type\":\"RESULT\",\"id\":\"%s\",\"token\":\"%s\",\"request_id\":\"%s\",\"output\":\"%s\"}\n",id,token,request,escaped);
