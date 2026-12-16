@@ -52,6 +52,13 @@ type Message struct {
 	Action string `json:"action,omitempty"`
 	RequestID string `json:"request_id,omitempty"`
 	Output string `json:"output,omitempty"`
+	CPUPercent float64 `json:"cpu_percent"`
+	MemTotalMB uint64 `json:"mem_total_mb"`
+	MemUsedMB uint64 `json:"mem_used_mb"`
+	DiskTotalGB uint64 `json:"disk_total_gb"`
+	DiskUsedGB uint64 `json:"disk_used_gb"`
+	NetRXBytes uint64 `json:"net_rx_bytes"`
+	NetTXBytes uint64 `json:"net_tx_bytes"`
 }
 type MetricsSample struct {
 	AgentID string `json:"agent_id"`
@@ -184,6 +191,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter,r *http.Request) {
 	for rows.Next(){var v MetricsSample;var ts string;if err:=rows.Scan(&ts,&v.CPUPercent,&v.MemTotalMB,&v.MemUsedMB,&v.DiskTotalGB,&v.DiskUsedGB,&v.NetRXBytes,&v.NetTXBytes);err!=nil{http.Error(w,"metrics read failed",500);return};v.AgentID=agentID;v.Timestamp,_=time.Parse(time.RFC3339Nano,ts);if !prevTime.IsZero()&&prevTime.After(v.Timestamp){sec:=prevTime.Sub(v.Timestamp).Seconds();if sec>0&&prevRX>=v.NetRXBytes&&prevTX>=v.NetTXBytes{v.RXRate=float64(prevRX-v.NetRXBytes)/sec;v.TXRate=float64(prevTX-v.NetTXBytes)/sec}};prevRX=v.NetRXBytes;prevTX=v.NetTXBytes;prevTime=v.Timestamp;out=append(out,v)}
 	if err:=rows.Err();err!=nil{http.Error(w,"metrics read failed",500);return}
 	for i,j:=0,len(out)-1;i<j;i,j=i+1,j-1{out[i],out[j]=out[j],out[i]}
+	for i:=1;i<len(out);i++{prev,cur:=out[i-1],out[i];sec:=cur.Timestamp.Sub(prev.Timestamp).Seconds();if sec>0&&cur.NetRXBytes>=prev.NetRXBytes&&cur.NetTXBytes>=prev.NetTXBytes{out[i].RXRate=float64(cur.NetRXBytes-prev.NetRXBytes)/sec;out[i].TXRate=float64(cur.NetTXBytes-prev.NetTXBytes)/sec}}
 	writeJSON(w,out)
 }
 func (s *Server) handleAgentDiagnostics(w http.ResponseWriter,r *http.Request) {
