@@ -1,4 +1,4 @@
-# LAB Control Center v0.4.0
+# LAB Control Center v0.5.0
 
 A lightweight LAN agent inventory and diagnostics lab written in Go and C. Designed to be simple to build, run, and understand.
 
@@ -10,7 +10,7 @@ A lightweight LAN agent inventory and diagnostics lab written in Go and C. Desig
 - Live web dashboard with online/offline status and device selection.
 - Fleet-health donut chart and a live online-device activity trend.
 - Device search/filter and recent diagnostic history for the current browser session.
-- One-click, allowlisted diagnostics: system status, uptime, memory, disk, and process count.
+- Live per-agent CPU, RAM, disk-capacity, and network-throughput telemetry, stored in SQLite.\n- Resource trend charts and persistent metric history.\n- One-click, allowlisted diagnostics: system status, uptime, memory, disk, process count, listening ports, and recognised service processes.
 - Bash launcher for building, starting, stopping, and updating the project.
 - No arbitrary shell, remote command execution, file transfer, stealth, or propagation.
 
@@ -54,21 +54,21 @@ Set the same random secret (at least 24 characters) in the server and every agen
 
 ## Dashboard and diagnostics
 
-The dashboard refreshes device inventory every four seconds. Select an online device and choose one of the predefined checks:
+The dashboard refreshes device inventory and resource telemetry every four seconds. Each agent samples CPU load, memory usage, root filesystem capacity, and cumulative network bytes on its heartbeat. The server stores samples in SQLite; network throughput is calculated from successive counters. Select an online device and choose one of the predefined checks:
 
 - **System status** — basic agent/system status.
 - **Uptime** — time since boot.
 - **Memory** — memory usage.
 - **Disk** — filesystem usage.
-- **Processes** — process count.
+- **Processes** — process count.\n- **Listening ports** — TCP listeners and bound UDP ports from the Linux proc filesystem.\n- **Service processes** — a small allowlist of recognised daemon processes currently running.
 
 The fleet-health chart shows the current online/offline split. The activity chart records online-device counts while the dashboard is open; it is a live session trend, not historical server-side telemetry. Diagnostic history is also kept in the current browser session only.
 
 ## API
 
-- `GET /api/health`
+- `GET /api/health`\n- `GET /api/metrics?agent_id={id}&limit=300`
 - `GET /api/agents`
-- `POST /api/agents/{id}/diagnostics` with JSON body `{"action":"status"}` (allowed actions: `status`, `uptime`, `memory`, `disk`, `processes`)
+- `POST /api/agents/{id}/diagnostics` with JSON body `{"action":"status"}` (allowed actions: `status`, `uptime`, `memory`, `disk`, `processes`, `ports`, `services`)
 - `GET /api/diagnostics/{request_id}`
 
 ## Security notes
