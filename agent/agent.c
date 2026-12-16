@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <ifaddrs.h>
+#include <net/if.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
