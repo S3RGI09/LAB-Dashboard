@@ -38,7 +38,7 @@ function render(){
  $("agents").innerHTML=list.length?list.map(a=>'<tr class="agent-row '+(a.id===state.selectedId?"selected":"")+'" data-agent-id="'+esc(a.id)+'" tabindex="0"><td><span class="device-name">'+esc(a.hostname||a.id)+'</span><span class="device-id">'+esc(a.id)+'</span></td><td>'+esc(a.os)+' <span class="platform-separator">/</span> '+esc(a.arch)+'</td><td class="mono">'+esc(a.remote_addr)+'</td><td><span class="status '+(a.status==="online"?"online":"offline")+'">'+esc(a.status)+'</span></td><td>'+esc(time(a.last_seen))+'</td><td class="row-arrow">›</td></tr>').join(""):'<tr><td colspan="6" class="empty">No matching devices.</td></tr>';
  if(state.selectedId&&!selected()){state.selectedId=null;$("device-panel").hidden=true;}
  const a=selected();if(a){$("device-panel").hidden=false;$("selected-name").textContent=a.hostname||a.id;$("selected-meta").textContent=a.os+" / "+a.arch+" · "+a.remote_addr;$("selected-status").textContent=a.status;$("selected-status").className="status "+(a.status==="online"?"online":"offline");}
- document.querySelectorAll(".diagnostic").forEach(b=>b.disabled=!a||a.status!=="online");charts();
+ document.querySelectorAll(".diagnostic").forEach(b=>b.disabled=!a||a.status!=="online");charts();if(state.selectedId)loadMetrics();
 }
 async function refresh(){
  if(state.refreshing)return;state.refreshing=true;$("refresh").disabled=true;
