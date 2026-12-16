@@ -31,10 +31,10 @@ async function loadMetrics(){
 const wellKnownPorts={20:"FTP-DATA",21:"FTP",22:"SSH",23:"TELNET",25:"SMTP",53:"DNS",67:"DHCP",68:"DHCP",69:"TFTP",80:"HTTP",110:"POP3",111:"RPCBIND",123:"NTP",135:"MS-RPC",137:"NETBIOS-NS",138:"NETBIOS-DGM",139:"NETBIOS-SSN",143:"IMAP",161:"SNMP",162:"SNMP-TRAP",179:"BGP",389:"LDAP",443:"HTTPS",445:"SMB",465:"SMTPS",514:"SYSLOG",587:"SMTP-SUBMISSION",631:"IPP",636:"LDAPS",993:"IMAPS",995:"POP3S",1433:"MS-SQL",1521:"ORACLE",2049:"NFS",2375:"DOCKER",2376:"DOCKER-TLS",3000:"DEV-HTTP",3306:"MYSQL",3389:"RDP",5432:"POSTGRESQL",5900:"VNC",6379:"REDIS",8000:"HTTP-ALT",8080:"HTTP-ALT",8443:"HTTPS-ALT",9000:"LAB/TCP",9090:"PROMETHEUS",9200:"ELASTICSEARCH",27017:"MONGODB"};
 function renderDiagnostic(action,output){
  const panel=$("diagnostic-output");
- const lines=String(output||"").split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean);
+ const lines=String(output||"").split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
  const heading=labels[action]||"Diagnostic";
  const rows=lines.map((line,i)=>{
-  const parts=line.split(/\\s{2,}/);
+  const parts=line.split(/\s{2,}/);
   const primary=parts.shift()||line;
   return '<article class="result-row"><span class="result-index">'+String(i+1).padStart(2,"0")+'</span><div><strong>'+esc(primary)+'</strong>'+(parts.length?'<small>'+esc(parts.join(" · "))+'</small>':"")+'</div></article>';
  }).join("");
