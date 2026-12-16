@@ -63,6 +63,24 @@ ensure_built() {
   fi
 }
 
+stop_process() {
+  local label="$1" pidfile="$2"
+  if is_running "$pidfile"; then
+    local pid
+    pid="$(<"$pidfile")"
+    kill "$pid" 2>/dev/null || true
+    for _ in {1..10}; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.3
+    done
+    kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
+    echo "$label stopped."
+  else
+    echo "$label is not running."
+  fi
+  rm -f "$pidfile"
+}
+
 start_server() {
   load_secret
   ensure_built
@@ -96,7 +114,7 @@ start_agent() {
     return
   fi
   rm -f "$AGENT_PID"
-  echo "Starting local C agent (C2 client)..."
+  echo "Starting local C agent..."
   nohup env LAB_SHARED_TOKEN="$LAB_SHARED_TOKEN" \
     "$AGENT_BIN" >"$AGENT_LOG" 2>&1 &
   echo "$!" > "$AGENT_PID"
@@ -111,22 +129,47 @@ start_agent() {
   fi
 }
 
-stop_process() {
-  local label="$1" pidfile="$2"
-  if is_running "$pidfile"; then
-    local pid
-    pid="$(<"$pidfile")"
-    kill "$pid" 2>/dev/null || true
-    for _ in {1..10}; do
-      kill -0 "$pid" 2>/dev/null || break
-      sleep 0.3
-    done
-    kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
-    echo "$label stopped."
-  else
-    echo "$label is not running."
+update_project() {
+  need git
+  if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "This folder is not a Git repository. Clone LAB-Dashboard from GitHub first."
+    return 1
   fi
-  rm -f "$pidfile"
+
+  local restart_server=0 restart_agent=0
+  is_running "$SERVER_PID" && restart_server=1
+  is_running "$AGENT_PID" && restart_agent=1
+
+  echo
+  echo "Checking GitHub for updates..."
+  if ! git pull --ff-only origin main; then
+    echo "Update stopped. Resolve local changes or branch differences, then try again."
+    return 1
+  fi
+
+  echo
+  echo "Updating dependencies and rebuilding..."
+  need go
+  if ! go mod download; then
+    echo "Could not download Go dependencies. Check your internet connection."
+    return 1
+  fi
+  if ! build_project; then
+    echo "Build failed. Existing running processes have been left untouched."
+    return 1
+  fi
+
+  if (( restart_server || restart_agent )); then
+    echo
+    echo "Restarting previously running services..."
+    (( restart_agent )) && stop_process "C agent" "$AGENT_PID"
+    (( restart_server )) && stop_process "Go server" "$SERVER_PID"
+    (( restart_server )) && start_server
+    (( restart_agent )) && start_agent
+  fi
+
+  echo
+  echo "LAB is up to date."
 }
 
 show_status() {
@@ -151,11 +194,12 @@ while true; do
   echo "======================================"
   echo "  1) Build project"
   echo "  2) Start Go server"
-  echo "  3) Start C agent (C2 client)"
+  echo "  3) Start C agent"
   echo "  4) Start both"
   echo "  5) Open dashboard"
   echo "  6) Show status"
   echo "  7) Stop server and agent"
+  echo "  8) Update from GitHub and rebuild"
   echo "  0) Exit"
   echo
   read -r -p "Select an option: " choice
@@ -167,6 +211,7 @@ while true; do
     5) open_dashboard ;;
     6) show_status ;;
     7) stop_process "Go server" "$SERVER_PID"; stop_process "C agent" "$AGENT_PID" ;;
+    8) update_project ;;
     0) echo "Bye."; exit 0 ;;
     *) echo "Invalid option." ;;
   esac
