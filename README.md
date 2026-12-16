@@ -167,7 +167,7 @@ Issues and pull requests are welcome. Include your Linux distribution, Go versio
 
 ## License
 
-See [LICENSE](LICENSE).
+This repository currently has no explicit license file. Until a license is added, do not assume that the code may be reused, modified or redistributed. Choose and add a license before inviting external contributions.
 
 
 ## Project resources
