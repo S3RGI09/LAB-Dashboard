@@ -1,90 +1,113 @@
-# LAB Control Center v0.6.0
+# LAB Control Center
 
-A lightweight LAN agent inventory and diagnostics lab written in Go and C. Designed to be simple to build, run, and understand.
+Know what is happening on your home or lab network, and get told when something breaks.
 
-## Features
+A single Go server collects telemetry from a small C agent on each Linux machine, checks devices that cannot run an agent (router, printer, NAS, websites), and sends alerts to your phone. It has no cloud account and no runtime dependencies, and everything stays in one SQLite file.
 
-- Automatic IPv4 LAN discovery through UDP broadcast.
-- Persistent agent identity and SQLite-backed device inventory.
-- Shared-secret authentication for agent registration and heartbeat messages.
-- Live web dashboard with online/offline status and device selection.
-- Fleet-health donut chart and a live online-device activity trend.
-- Device search/filter and recent diagnostic history for the current browser session.
-- Live per-agent CPU, RAM, disk-capacity, and network-throughput telemetry, stored in SQLite.\n- Resource trend charts and persistent metric history.\n- Structured diagnostics for system status, uptime, memory, disk, processes, listening ports, service processes, network interfaces, DNS configuration, and LAN neighbor cache.
-- Targeted connectivity checks with bounded `ping` and `traceroute` runs.
-- Live CPU, memory, disk, and aggregate network throughput charts.
-- Bash launcher for building, starting, stopping, and updating the project.
-- No arbitrary shell, remote command execution, file transfer, stealth, or propagation.
+## What it does
 
-## Quick start (Linux)
+- **Devices:** CPU, memory, every disk, network, temperature and uptime, with 30 days of history.
+- **Service checks:** HTTP(S), TCP port and ping, with latency, uptime percentage and TLS certificate expiry.
+- **Alerts:** device offline or rebooted, full disk, sustained high CPU, memory or temperature, failed service check, expiring certificate. Delivered to ntfy, Discord, Slack or any JSON webhook, and again when resolved.
+- **Diagnostics on demand:** top processes, failed and running systemd services, which ports are reachable from the network, disks, interfaces, LAN neighbors, ping and traceroute from that machine.
 
-Requirements: Go 1.23+, GCC, OpenSSL, Git, `iputils-ping`, `traceroute`, and access to the project network.
+Agents only run this fixed, read-only list of checks. There is no remote shell, arbitrary command, file transfer or self-propagation.
+
+## Quick start
+
+You need Linux, Go 1.23+, GCC and OpenSSL. `ping` and `traceroute` are optional.
 
 ```bash
-chmod +x lab.sh
-./lab.sh
+./lab.sh start      # builds, creates a secret, starts the server and a local agent
+./lab.sh open       # http://127.0.0.1:8080
 ```
 
-Choose **4) Start both**. The launcher builds the server and agent, creates a local random secret in `.lab-secret`, and starts both services. Open **http://127.0.0.1:8080**.
+Then open **Alert settings** to add a notification URL, and **Add check** to watch your router.
 
-Choose **8) Update from GitHub and rebuild** to run `git pull --ff-only origin main`, download Go dependencies, rebuild the binaries, and restart whichever services were already running. The update uses fast-forward-only pulls, so it will stop rather than overwrite local Git changes.
-
-Choose **7) Stop server and agent** when finished.
-
-The secret, runtime logs, PID files, and build output are excluded from Git.
-
-## Add another Linux machine
-
-The server and agent must share a trusted IPv4 LAN/broadcast domain. Copy the contents of `.lab-secret` securely to the other machine and start the agent there with the same secret:
+To keep it running permanently:
 
 ```bash
-export LAB_SHARED_TOKEN='your-shared-secret'
-./lab-agent
+./lab.sh install          # systemd user services, restarted if they fail
+loginctl enable-linger    # also start at boot, before anyone logs in
 ```
 
-Allow UDP port **39001** for discovery and TCP port **9000** between the machines. VM NAT, Wi-Fi client isolation, VLANs, or firewalls can prevent broadcast discovery.
+`./lab.sh` on its own opens a menu. `./lab.sh help` lists every command.
 
-## Manual build
+## Add another machine
+
+The other machine needs only GCC, not Go.
+
+1. Copy this repository there, and copy `.lab-secret` from the server over a secure channel such as `scp`.
+2. Run `./lab.sh install agent`.
+
+The agent finds the server by itself on the same network. Across VLANs, VPNs or Wi-Fi with client isolation, set the address in `lab.env` first:
 
 ```bash
-go mod download
-go build -o lab-server ./server
-gcc -Wall -Wextra -O2 -o lab-agent agent/agent.c
+echo 'LAB_SERVER=192.168.1.10:9000' > lab.env
 ```
 
-Set the same random secret (at least 24 characters) in the server and every agent. Generate it once and securely share that same value; do not generate a different value on each machine.
+The server's firewall must allow TCP 9000. For automatic discovery, agents need UDP 39001 open.
 
-## Dashboard and diagnostics
+## Settings
 
-The dashboard refreshes device inventory and resource telemetry every four seconds. Each agent samples CPU load, memory usage, root filesystem capacity, and cumulative network bytes on its heartbeat. The server stores samples in SQLite; network throughput is calculated from successive counters. Select an online device and choose one of the predefined checks:
+Put these in `lab.env`, one `NAME=value` per line, then run `./lab.sh restart`.
 
-- **System status** — basic agent/system status.
-- **Uptime** — time since boot.
-- **Memory** — memory usage.
-- **Disk** — filesystem usage.
-- **Processes** — process count.\n- **Listening ports** — TCP listeners and bound UDP ports from the Linux proc filesystem.\n- **Service processes** — a small allowlist of recognised daemon processes currently running.
-- **Network interfaces** — IPv4 addresses and DNS resolver configuration on the agent.
-- **LAN neighbors** — entries currently present in the Linux ARP neighbor cache; this is not a full subnet sweep.
-- **Ping** — four ICMP echo requests to a hostname or IPv4 address.
-- **Traceroute** — a bounded route trace (up to 12 hops) to a hostname or IPv4 address.
+| Name | Default | Purpose |
+|---|---|---|
+| `LAB_HTTP_ADDR` | `127.0.0.1:8080` | Dashboard address |
+| `LAB_DASHBOARD_PASSWORD` | none | Dashboard password; any user name works. Required unless the address is loopback |
+| `LAB_ALLOWED_HOSTS` | none | Extra host names for the dashboard, comma-separated. IP addresses and `localhost` always work |
+| `LAB_TCP_PORT` | `9000` | Port for agents |
+| `LAB_LISTEN_ADDR` | `0.0.0.0:<port>` | Full listen address for agents |
+| `LAB_DISCOVERY` | `1` | `0` stops the server announcing itself |
+| `LAB_DB_PATH` | `lab-control-center.db` | Database file |
+| `LAB_RETENTION_DAYS` | `30` | How long history is kept |
+| `LAB_SERVER` | discovery | Agent: server as `host` or `host:port` |
+| `LAB_STATE_DIR` | `~/.config/lab-control-center` | Agent: where its identity is stored |
 
-The fleet-health chart shows the current online/offline split. Resource samples are retained in SQLite and can be queried after a dashboard reload. The online-device activity trend and diagnostic history are browser-session data.
+If you clone a virtual machine, delete `agent-id` from that folder on the copy. Otherwise both machines share an identity.
+
+## Security
+
+- The secret is never sent. Server and agent prove to each other that they know it (HMAC-SHA256), and every message is signed and numbered, so it cannot be forged, altered or replayed.
+- **Agent traffic is not encrypted.** Someone on the same network can read the telemetry. Use a VPN such as WireGuard across untrusted networks.
+- All agents share one secret. To revoke a machine, replace `.lab-secret` everywhere.
+- The dashboard password travels over plain HTTP. For remote access, use a VPN, an SSH tunnel or an HTTPS reverse proxy.
+- The database can contain your webhook URL. It is readable only by your user and is ignored by Git.
+
+## Upgrading from v0.6
+
+- **Update every agent.** The protocol changed, and older agents cannot connect.
+- The database is converted on first start, with a copy saved as `lab-control-center.db.v0-backup`.
+- v0.6 tracked the database in Git by mistake. In other clones, the update deletes that file or refuses to run, so back it up first:
+
+  ```bash
+  ./lab.sh    # choose "Stop server and agent"
+  cp lab-control-center.db ~/lab-backup.db
+  git checkout -- lab-control-center.db && git pull --ff-only
+  cp ~/lab-backup.db lab-control-center.db
+  ```
 
 ## API
 
-- `GET /api/health`\n- `GET /api/metrics?agent_id={id}&limit=300`
-- `GET /api/agents`
-- `POST /api/agents/{id}/diagnostics` with JSON body `{"action":"status"}` (allowed actions: `status`, `uptime`, `memory`, `disk`, `processes`, `ports`, `services`, `network`, `neighbors`, `ping`, `traceroute`)
-- `GET /api/diagnostics/{request_id}`
+JSON over HTTP. Writes need `Content-Type: application/json`. Times are Unix milliseconds and sizes are MiB.
 
-Network tests accept only hostnames and IPv4-style names made of letters, digits, dots, and hyphens; they do not accept shell commands or arbitrary arguments. Ping is limited to four packets and traceroute to twelve hops. Network throughput is the aggregate RX/TX byte rate reported by each agent, not a packet capture or per-flow analyzer.
+| Request | Purpose |
+|---|---|
+| `GET /api/health` | Server status |
+| `GET /api/agents` | Devices with their latest telemetry |
+| `PATCH`, `DELETE /api/agents/{id}` | Change `alias`, `notes`, `alerts`; remove an offline device |
+| `GET /api/agents/{id}/history?range=24h` | `1h`, `6h`, `24h`, `7d` or `30d` |
+| `GET`, `POST /api/agents/{id}/diagnostics` | Recent checks; run one: `{"action":"ping","target":"1.1.1.1"}` |
+| `GET /api/diagnostics/{id}` | One result |
+| `GET`, `POST /api/monitors`; `PUT`, `DELETE /api/monitors/{id}` | Service checks |
+| `GET /api/alerts` | Open and recent alerts |
+| `GET`, `PUT /api/settings`; `POST /api/settings/test` | Alert settings |
 
-## Security notes
+## Development
 
-This is an educational lab prototype, not a production remote-management platform.
+```bash
+go test -race ./...   # includes the real C agent built with sanitizers
+```
 
-- Agent TCP traffic is not encrypted. Use only on a trusted, isolated network.
-- The shared secret is common to all agents; per-agent credentials and revocation are not implemented yet.
-- UDP discovery is unauthenticated and is not proof of server identity.
-- Keep the dashboard on localhost. Do not expose the dashboard, agent listener, or discovery service to the public Internet.
-- The dashboard API does not currently have user authentication; localhost binding is an important security boundary.
+`server/protocol.go` documents the wire protocol. The dashboard in `server/web` is plain HTML, CSS and JavaScript embedded in the server binary, with no build step.

@@ -1,162 +1,241 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
+# LAB Control Center launcher. Run without arguments for the menu, or see: ./lab.sh help
+# Functions report failure with explicit "|| return", because "set -e" is
+# ignored inside any command whose status is being tested.
+set -uo pipefail
 
-ROOT="$(cd -- "$(dirname -- "$0")" && pwd)"
-cd "$ROOT"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" || exit 1
+cd "$ROOT" || exit 1
 RUNTIME="$ROOT/.lab-runtime"
 SECRET_FILE="$ROOT/.lab-secret"
+ENV_FILE="$ROOT/lab.env"
 BIN_DIR="$ROOT/bin"
-SERVER_BIN="$BIN_DIR/lab-server"
-AGENT_BIN="$BIN_DIR/lab-agent"
-SERVER_PID="$RUNTIME/server.pid"
-AGENT_PID="$RUNTIME/agent.pid"
-SERVER_LOG="$RUNTIME/server.log"
-AGENT_LOG="$RUNTIME/agent.log"
 OUTPUT_FILE="$RUNTIME/last-output.log"
-mkdir -p "$RUNTIME" "$BIN_DIR"
-chmod 700 "$RUNTIME"
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+mkdir -p "$RUNTIME" "$BIN_DIR" && chmod 700 "$RUNTIME" || exit 1
+
+if [[ -f "$ENV_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE" || { echo "lab.env has an error."; exit 1; }
+  set +a
+fi
+TCP_PORT="${LAB_TCP_PORT:-9000}"
+HTTP_ADDR="${LAB_HTTP_ADDR:-127.0.0.1:8080}"
+DASHBOARD="http://${HTTP_ADDR/#0.0.0.0:/127.0.0.1:}"
 
 if [[ -t 1 && "${TERM:-dumb}" != "dumb" ]]; then
-  C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'
-  C_CYAN=$'\033[36m'; C_BLUE=$'\033[34m'; C_GREEN=$'\033[32m'
-  C_YELLOW=$'\033[33m'; C_RED=$'\033[31m'; C_WHITE=$'\033[97m'
+  C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'; C_CYAN=$'\033[36m'
 else
-  C_RESET=""; C_BOLD=""; C_DIM=""; C_CYAN=""; C_BLUE=""
-  C_GREEN=""; C_YELLOW=""; C_RED=""; C_WHITE=""
+  C_RESET=""; C_BOLD=""; C_DIM=""; C_CYAN=""
 fi
 
-MENU_ITEMS=("Build project" "Start Go server" "Start C agent" "Start both services" "Open dashboard" "Show service status" "Stop server and agent" "Update from GitHub" "Exit")
+MENU_ITEMS=("Build project" "Start Go server" "Start C agent" "Start both services" "Open dashboard" "Show service status" "Stop server and agent" "Update from GitHub" "Start automatically at login" "Exit")
+MENU_TAGS=("BUILD" "SERVER" "AGENT" "SERVER + AGENT" "WEB UI" "HEALTH" "SHUTDOWN" "GIT + BUILD" "SYSTEMD" "QUIT")
 SELECTED=0
 LAST_ACTION="Ready"
 LAST_STATUS="Use the arrow keys to navigate, then press Enter."
 
-need() {
-  command -v "$1" >/dev/null 2>&1 || { echo "Missing dependency: $1"; return 1; }
-}
-load_secret() {
-  need openssl
+need() { command -v "$1" >/dev/null 2>&1 || { echo "Missing dependency: $1"; return 1; }; }
+label() { if [[ "$1" == server ]]; then echo "Go server"; else echo "C agent"; fi; }
+
+ensure_secret() {
   if [[ ! -s "$SECRET_FILE" ]]; then
-    (umask 077; openssl rand -hex 32 > "$SECRET_FILE")
-    chmod 600 "$SECRET_FILE"
-    echo "Generated a local LAB secret in .lab-secret"
+    need openssl || return 1
+    (umask 077; openssl rand -hex 32 > "$SECRET_FILE") || return 1
+    echo "Generated a new secret in .lab-secret"
   fi
-  LAB_SHARED_TOKEN="$(<"$SECRET_FILE")"
-  if [[ "${#LAB_SHARED_TOKEN}" -lt 24 ]]; then
-    echo "The secret in .lab-secret is invalid. Delete it and run this script again."
-    return 1
+  chmod 600 "$SECRET_FILE"
+  local secret; secret="$(<"$SECRET_FILE")"
+  if (( ${#secret} < 24 )); then
+    echo "The secret in .lab-secret is too short. Delete the file and run this again."; return 1
   fi
-  export LAB_SHARED_TOKEN
 }
-is_running() {
-  local pidfile="$1"
-  [[ -s "$pidfile" ]] || return 1
-  local pid
-  pid="$(<"$pidfile")"
-  kill -0 "$pid" 2>/dev/null
-}
-build_project() {
-  echo "Building LAB Control Center..."
-  need go; need gcc
-  go build -o "$SERVER_BIN" ./server
-  gcc -Wall -Wextra -O2 -o "$AGENT_BIN" agent/agent.c
-  echo; echo "Build completed successfully."
+
+# ---- build ----
+
+# Builds under a temporary name first, so a failed build keeps the old binary.
+build() {
+  local tmp="$BIN_DIR/.lab-$1.new"
+  echo "Building the $(label "$1")..."
+  if [[ "$1" == server ]]; then
+    need go && go build -trimpath -o "$tmp" ./server
+  else
+    need gcc && gcc -std=gnu11 -Wall -Wextra -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -o "$tmp" agent/agent.c
+  fi || { echo "BUILD FAILED: $(label "$1")"; return 1; }
+  mv -f "$tmp" "$BIN_DIR/lab-$1"
 }
 ensure_built() {
-  local rebuild=0
-  [[ ! -x "$SERVER_BIN" || ! -x "$AGENT_BIN" ]] && rebuild=1
-  if (( ! rebuild )); then
-    [[ server/main.go -nt "$SERVER_BIN" || server/go.mod -nt "$SERVER_BIN" || server/go.sum -nt "$SERVER_BIN" ]] && rebuild=1
-    [[ agent/agent.c -nt "$AGENT_BIN" ]] && rebuild=1
-  fi
-  if (( rebuild )); then
-    echo "Source files are newer than the local binaries. Rebuilding..."
-    build_project
-  fi
+  local bin="$BIN_DIR/lab-$1" sources=(server go.mod go.sum)
+  [[ "$1" == agent ]] && sources=(agent)
+  [[ -x "$bin" && -z "$(find "${sources[@]}" -type f -newer "$bin" -print -quit)" ]] || build "$1"
 }
-stop_process() {
-  local label="$1" pidfile="$2"
-  if is_running "$pidfile"; then
-    local pid
-    pid="$(<"$pidfile")"
-    kill "$pid" 2>/dev/null || true
-    for _ in {1..10}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.3; done
-    kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
-    echo "$label stopped."
+build_all() { build server && build agent && echo && echo "Build completed successfully."; }
+
+# ---- services: systemd when installed, otherwise a PID file ----
+
+managed() { [[ -e "$UNIT_DIR/lab-$1.service" ]]; }
+pid_of() {
+  local pid exe
+  if managed "$1"; then
+    pid="$(systemctl --user show -p MainPID --value "lab-$1" 2>/dev/null)"
+    [[ -n "$pid" && "$pid" != 0 ]] && echo "$pid"
+    return
+  fi
+  [[ -s "$RUNTIME/$1.pid" ]] || return 1
+  pid="$(<"$RUNTIME/$1.pid")"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  # PIDs are reused after a reboot: make sure this one is really ours.
+  exe="$(readlink "/proc/$pid/exe" 2>/dev/null)" || return 1
+  [[ "${exe% (deleted)}" == "$BIN_DIR/lab-$1" ]] && echo "$pid"
+}
+is_running() { [[ -n "$(pid_of "$1")" ]]; }
+
+start() {
+  local name; name="$(label "$1")"
+  ensure_secret && ensure_built "$1" || return 1
+  if is_running "$1"; then echo "$name is already running (PID $(pid_of "$1"))."; return 0; fi
+  if managed "$1"; then
+    systemctl --user restart "lab-$1" || return 1
   else
-    echo "$label is not running."
+    local vars=("LAB_TOKEN_FILE=$SECRET_FILE")
+    # An agent next to its server does not need LAN discovery.
+    if [[ "$1" == agent && -z "${LAB_SERVER:-}" ]] && is_running server; then vars+=("LAB_SERVER=127.0.0.1:$TCP_PORT"); fi
+    nohup env "${vars[@]}" "$BIN_DIR/lab-$1" >"$RUNTIME/$1.log" 2>&1 </dev/null &
+    echo "$!" > "$RUNTIME/$1.pid"
   fi
-  rm -f "$pidfile"
+  sleep 1
+  if ! is_running "$1"; then echo "$name failed to start:"; logs "$1" 5; return 1; fi
+  echo "$name started (PID $(pid_of "$1"))."
+  if [[ "$1" == server ]]; then echo "Dashboard: $DASHBOARD"; fi
 }
-start_server() {
-  load_secret; ensure_built
-  if is_running "$SERVER_PID"; then echo "Server is already running (PID $(<"$SERVER_PID"))."; return; fi
-  rm -f "$SERVER_PID"
-  echo "Starting Go server..."
-  nohup env LAB_SHARED_TOKEN="$LAB_SHARED_TOKEN" LAB_HTTP_ADDR="${LAB_HTTP_ADDR:-127.0.0.1:8080}" LAB_TCP_PORT="${LAB_TCP_PORT:-9000}" "$SERVER_BIN" >"$SERVER_LOG" 2>&1 &
-  echo "$!" > "$SERVER_PID"; sleep 1
-  if is_running "$SERVER_PID"; then
-    echo "Server started. Dashboard: http://127.0.0.1:8080"
-    echo "Log: .lab-runtime/server.log"
+stop() {
+  local pid name; name="$(label "$1")"
+  pid="$(pid_of "$1")"
+  if [[ -z "$pid" ]]; then echo "$name is not running."; return 0; fi
+  if managed "$1"; then
+    systemctl --user stop "lab-$1" || return 1
   else
-    echo "Server failed to start. Check .lab-runtime/server.log"
-    rm -f "$SERVER_PID"; return 1
+    kill "$pid" 2>/dev/null
+    for _ in {1..40}; do is_running "$1" || break; sleep 0.25; done
+    if is_running "$1"; then kill -9 "$pid" 2>/dev/null; fi
+    : > "$RUNTIME/$1.pid"
   fi
+  echo "$name stopped."
 }
-start_agent() {
-  load_secret; ensure_built
-  if is_running "$AGENT_PID"; then echo "C agent is already running (PID $(<"$AGENT_PID"))."; return; fi
-  rm -f "$AGENT_PID"
-  echo "Starting local C agent..."
-  nohup env LAB_SHARED_TOKEN="$LAB_SHARED_TOKEN" "$AGENT_BIN" >"$AGENT_LOG" 2>&1 &
-  echo "$!" > "$AGENT_PID"; sleep 1
-  if is_running "$AGENT_PID"; then
-    echo "C agent started. It is discovering the server on the LAN."
-    echo "Log: .lab-runtime/agent.log"
-  else
-    echo "Agent failed to start. Check .lab-runtime/agent.log"
-    rm -f "$AGENT_PID"; return 1
-  fi
+each() { # each <function> <server|agent|both>
+  case "$2" in
+    server|agent) "$1" "$2" ;;
+    both) "$1" server && "$1" agent ;;
+    *) echo "Expected server, agent or both, not: $2"; return 1 ;;
+  esac
 }
-update_project() {
-  need git
-  if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    echo "This folder is not a Git repository. Clone LAB-Dashboard from GitHub first."
-    return 1
-  fi
-  local restart_server=0 restart_agent=0
-  is_running "$SERVER_PID" && restart_server=1
-  is_running "$AGENT_PID" && restart_agent=1
-  echo "Checking GitHub for updates..."
-  if ! git pull --ff-only origin main; then
-    echo "Update stopped. Resolve local changes or branch differences, then try again."
-    return 1
-  fi
-  echo; echo "Updating dependencies and rebuilding..."
-  need go
-  if ! go mod download; then echo "Could not download Go dependencies. Check your internet connection."; return 1; fi
-  if ! build_project; then echo "Build failed. Existing running processes have been left untouched."; return 1; fi
-  if (( restart_server || restart_agent )); then
-    echo; echo "Restarting previously running services..."
-    (( restart_agent )) && stop_process "C agent" "$AGENT_PID"
-    (( restart_server )) && stop_process "Go server" "$SERVER_PID"
-    (( restart_server )) && start_server
-    (( restart_agent )) && start_agent
-  fi
-  echo; echo "LAB is up to date."
+restart() { stop "$1" && start "$1"; }
+logs() {
+  if managed "$1"; then journalctl --user -u "lab-$1" -n "${2:-40}" --no-pager
+  elif [[ -f "$RUNTIME/$1.log" ]]; then tail -n "${2:-40}" "$RUNTIME/$1.log"
+  else echo "No $1 log yet."; fi
 }
 show_status() {
-  echo "SERVICE STATUS"; echo "--------------"
-  is_running "$SERVER_PID" && echo "Go server   RUNNING  PID $(<"$SERVER_PID")" || echo "Go server   STOPPED"
-  is_running "$AGENT_PID" && echo "C agent     RUNNING  PID $(<"$AGENT_PID")" || echo "C agent     STOPPED"
-  echo; echo "Dashboard   http://127.0.0.1:8080"
-  echo "Server log  .lab-runtime/server.log"
-  echo "Agent log   .lab-runtime/agent.log"
+  local s how
+  for s in server agent; do
+    how="manual"; managed "$s" && how="systemd"
+    if is_running "$s"; then printf '%-10s RUNNING  PID %s (%s)\n' "$(label "$s")" "$(pid_of "$s")" "$how"
+    else printf '%-10s STOPPED  (%s)\n' "$(label "$s")" "$how"; fi
+  done
+  echo; echo "Dashboard  $DASHBOARD"; echo "Logs       ./lab.sh logs server | agent"
 }
 open_dashboard() {
   if command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "http://127.0.0.1:8080" >/dev/null 2>&1 &
-    echo "Opening http://127.0.0.1:8080 in your browser..."
-  else echo "Open this address in your browser: http://127.0.0.1:8080"; fi
+    xdg-open "$DASHBOARD" >/dev/null 2>&1 &
+    echo "Opening $DASHBOARD in your browser..."
+  else echo "Open this address in your browser: $DASHBOARD"; fi
+}
+
+# ---- systemd user services ----
+
+unit_file() { # unit_file <server|agent> <what is being installed>
+  local root="${ROOT//%/%%}" extra=""
+  if [[ "$1" == agent && "$2" == both ]]; then extra="Environment=LAB_SERVER=127.0.0.1:$TCP_PORT"; fi
+  if [[ "$1" == agent && -n "${LAB_SERVER:-}" ]]; then extra="Environment=\"LAB_SERVER=$LAB_SERVER\""; fi
+  cat <<UNIT
+[Unit]
+Description=LAB Control Center $1
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=$root
+Environment="LAB_TOKEN_FILE=$root/.lab-secret"
+$extra
+EnvironmentFile=-$root/lab.env
+ExecStart="$root/bin/lab-$1"
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+}
+# The unit lives in .lab-runtime and systemd only links to it, so
+# "systemctl disable" is enough to undo the installation.
+install_unit() {
+  stop "$1" || return 1
+  unit_file "$1" "$2" > "$RUNTIME/lab-$1.service" || return 1
+  systemctl --user enable "$RUNTIME/lab-$1.service" && systemctl --user daemon-reload && start "$1"
+}
+install_services() {
+  local which="$1" s list=(server agent)
+  case "$which" in both) ;; server|agent) list=("$which") ;; *) echo "Expected server, agent or both."; return 1 ;; esac
+  need systemctl || return 1
+  if ! systemctl --user show-environment >/dev/null 2>&1; then echo "The systemd user session is not available."; return 1; fi
+  ensure_secret || return 1
+  for s in "${list[@]}"; do ensure_built "$s" || return 1; done
+  for s in "${list[@]}"; do install_unit "$s" "$which" || return 1; done
+  echo; echo "Services now start at login and restart if they fail."
+  if [[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]]; then
+    echo "To start them at boot, without logging in, run: loginctl enable-linger"
+  fi
+}
+uninstall_services() {
+  local s
+  for s in agent server; do
+    managed "$s" || continue
+    systemctl --user disable --now "lab-$s" || return 1
+    echo "Removed the lab-$s service."
+  done
+  systemctl --user daemon-reload
+  echo "Your data and secret were kept."
+}
+
+update_project() {
+  need git || return 1
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "This folder is not a Git repository."; return 1; }
+  local s running=()
+  for s in server agent; do if is_running "$s"; then running+=("$s"); fi; done
+  echo "Checking GitHub for updates..."
+  git pull --ff-only origin main || { echo "Update stopped. Resolve the problem above and try again."; return 1; }
+  if command -v go >/dev/null 2>&1; then build server || { echo "Running services were left untouched."; return 1; }; fi
+  build agent || { echo "Running services were left untouched."; return 1; }
+  # A fresh process, so the updated copy of this script does the restarts.
+  for s in ${running[@]+"${running[@]}"}; do bash "$ROOT/lab.sh" restart "$s" || return 1; done
+  echo; echo "LAB is up to date."
+}
+
+usage() {
+  cat <<'HELP'
+Usage: ./lab.sh [command] [server|agent|both]
+
+  start | stop | restart   control services (default: both)
+  status                   show what is running
+  logs server|agent        show recent log lines
+  build                    compile the server and the agent
+  install | uninstall      start automatically with systemd (user services)
+  open                     open the dashboard
+  update                   pull from GitHub, rebuild and restart
+
+Without a command, an interactive menu opens.
+Settings go in lab.env; see README.md.
+HELP
 }
 
 draw_screen() {
@@ -181,17 +260,7 @@ BANNER
   for i in "${!MENU_ITEMS[@]}"; do
     if (( i == SELECTED )); then
       printf '  %s❯ %s%-27s%s' "$C_CYAN" "$C_BOLD" "${MENU_ITEMS[$i]}" "$C_RESET"
-      case "$i" in
-        0) printf ' %sBUILD%s' "$C_DIM" "$C_RESET" ;;
-        1) printf ' %sSERVER%s' "$C_DIM" "$C_RESET" ;;
-        2) printf ' %sAGENT%s' "$C_DIM" "$C_RESET" ;;
-        3) printf ' %sSERVER + AGENT%s' "$C_DIM" "$C_RESET" ;;
-        4) printf ' %sWEB UI%s' "$C_DIM" "$C_RESET" ;;
-        5) printf ' %sHEALTH%s' "$C_DIM" "$C_RESET" ;;
-        6) printf ' %sSHUTDOWN%s' "$C_DIM" "$C_RESET" ;;
-        7) printf ' %sGIT + BUILD%s' "$C_DIM" "$C_RESET" ;;
-        8) printf ' %sQUIT%s' "$C_DIM" "$C_RESET" ;;
-      esac
+      printf ' %s%s%s' "$C_DIM" "${MENU_TAGS[$i]}" "$C_RESET"
       printf '\n'
     else printf '    %s\n' "${MENU_ITEMS[$i]}"; fi
   done
@@ -202,80 +271,79 @@ BANNER
   printf '\n  %s↑ ↓ navigate  ·  Enter run  ·  0 exit%s\n' "$C_DIM" "$C_RESET"
 }
 run_selected() {
-  local choice="$1" rc=0
-  LAST_ACTION="${MENU_ITEMS[$choice]}"
+  local rc=0
+  (( $1 == 9 )) && leave
+  LAST_ACTION="${MENU_ITEMS[$1]}"
   LAST_STATUS="Running..."
   : > "$OUTPUT_FILE"
   draw_screen
-  case "$choice" in
-    0) build_project >"$OUTPUT_FILE" 2>&1 || rc=$? ;;
-    1) start_server >"$OUTPUT_FILE" 2>&1 || rc=$? ;;
-    2) start_agent >"$OUTPUT_FILE" 2>&1 || rc=$? ;;
-    3)
-      start_server >"$OUTPUT_FILE" 2>&1 || rc=$?
-      if (( rc == 0 )); then start_agent >>"$OUTPUT_FILE" 2>&1 || rc=$?; fi
-      ;;
-    4) open_dashboard >"$OUTPUT_FILE" 2>&1 || rc=$? ;;
-    5) show_status >"$OUTPUT_FILE" 2>&1 || rc=$? ;;
-    6)
-      stop_process "Go server" "$SERVER_PID" >"$OUTPUT_FILE" 2>&1 || rc=$?
-      stop_process "C agent" "$AGENT_PID" >>"$OUTPUT_FILE" 2>&1 || rc=$?
-      ;;
-    7) update_project >"$OUTPUT_FILE" 2>&1 || rc=$? ;;
-    8) return 2 ;;
-  esac
-  if (( rc == 0 )); then LAST_STATUS="Completed successfully."; else LAST_STATUS="Finished with errors (exit code $rc)."; fi
-  draw_screen
-  return 0
+  case "$1" in
+    0) build_all ;;
+    1) start server ;;
+    2) start agent ;;
+    3) each start both ;;
+    4) open_dashboard ;;
+    5) show_status ;;
+    6) stop agent; stop server ;;
+    7) update_project ;;
+    8) install_services both ;;
+  esac >"$OUTPUT_FILE" 2>&1 || rc=$?
+  if (( rc == 0 )); then LAST_STATUS="Completed successfully."; else LAST_STATUS="Finished with errors (exit code $rc)."; LAST_ACTION+=" (failed)"; fi
 }
 read_menu_key() {
-  local key rest
+  local key rest=""
   IFS= read -rsn1 key || return 1
-  if [[ "$key" == $'\033' ]]; then
-    IFS= read -rsn2 -t 0.1 rest || true
-    case "$rest" in '[A') REPLY="UP" ;; '[B') REPLY="DOWN" ;; *) REPLY="OTHER" ;; esac
-  elif [[ "$key" == "" ]]; then REPLY="ENTER"
-  elif [[ "$key" == "0" || "$key" == "q" || "$key" == "Q" ]]; then REPLY="EXIT"
-  else REPLY="$key"; fi
+  case "$key" in
+    $'\033')
+      IFS= read -rsn2 -t 0.1 rest || true
+      case "$rest" in '[A'|OA) REPLY="UP" ;; '[B'|OB) REPLY="DOWN" ;; *) REPLY="OTHER" ;; esac ;;
+    "") REPLY="ENTER" ;;
+    0|q|Q) REPLY="EXIT" ;;
+    *) REPLY="$key" ;;
+  esac
 }
 restore_terminal() {
-  if [[ -n "${ORIGINAL_STTY:-}" ]]; then stty "$ORIGINAL_STTY" 2>/dev/null || true; fi
+  stty "$ORIGINAL_STTY" 2>/dev/null
   printf '%s' "$C_RESET"
-  tput cnorm 2>/dev/null || true
+  tput cnorm 2>/dev/null
 }
-main() {
-  if [[ ! -t 0 || ! -t 1 ]]; then
-    echo "LAB CONTROL CENTER"
-    echo "1 Build | 2 Server | 3 Agent | 4 Both | 5 Dashboard | 6 Status | 7 Stop | 8 Update | 0 Exit"
-    read -r -p "Select an option: " choice
-    case "$choice" in
-      1) build_project ;; 2) start_server ;; 3) start_agent ;;
-      4) start_server && start_agent ;; 5) open_dashboard ;;
-      6) show_status ;; 7) stop_process "Go server" "$SERVER_PID"; stop_process "C agent" "$AGENT_PID" ;;
-      8) update_project ;; 0) exit 0 ;; *) echo "Invalid option."; return 1 ;;
-    esac
-    return
-  fi
+leave() { printf '\033[2J\033[HLAB Control Center closed.\n'; exit 0; }
+menu() {
   ORIGINAL_STTY="$(stty -g)"
-  trap restore_terminal EXIT INT TERM
+  trap restore_terminal EXIT
+  trap 'exit 130' INT TERM HUP
   stty -echo -icanon time 0 min 1
-  tput civis 2>/dev/null || true
-  draw_screen
+  tput civis 2>/dev/null
+  : > "$OUTPUT_FILE"
   while true; do
-    read_menu_key || continue
+    draw_screen
+    read_menu_key || exit 0 # the terminal was closed
     case "$REPLY" in
       UP) if (( SELECTED > 0 )); then SELECTED=$((SELECTED - 1)); fi ;;
-      DOWN) if (( SELECTED < ${#MENU_ITEMS[@]}-1 )); then SELECTED=$((SELECTED + 1)); fi ;;
-      ENTER)
-        run_selected "$SELECTED" || {
-          result=$?
-          if (( result == 2 )); then printf '\033[2J\033[H'; echo "LAB Control Center closed."; exit 0; fi
-        }
-        ;;
-      EXIT) printf '\033[2J\033[H'; echo "LAB Control Center closed."; exit 0 ;;
-      [1-8]) SELECTED=$((REPLY-1)); run_selected "$SELECTED" || true ;;
+      DOWN) if (( SELECTED < ${#MENU_ITEMS[@]} - 1 )); then SELECTED=$((SELECTED + 1)); fi ;;
+      ENTER) run_selected "$SELECTED" ;;
+      EXIT) leave ;;
+      [1-9]) SELECTED=$((REPLY - 1)); run_selected "$SELECTED" ;;
     esac
-    draw_screen
   done
 }
+
+main() {
+  local what="${2:-both}"
+  case "${1:-menu}" in
+    menu) if [[ -t 0 && -t 1 ]]; then menu; else usage; fi ;;
+    start|restart) each "$1" "$what" ;;
+    stop) if [[ "$what" == both ]]; then stop agent; stop server; else each stop "$what"; fi ;;
+    status) show_status ;;
+    logs) case "$what" in server|agent) logs "$what" "${3:-40}" ;; *) echo "Use: ./lab.sh logs server|agent"; return 1 ;; esac ;;
+    build) if [[ "$what" == both ]]; then build_all; else each build "$what"; fi ;;
+    install) install_services "$what" ;;
+    uninstall) uninstall_services ;;
+    open) open_dashboard ;;
+    update) update_project ;;
+    help|-h|--help) usage ;;
+    *) echo "Unknown command: $1"; usage; return 1 ;;
+  esac
+}
 main "$@"
+exit

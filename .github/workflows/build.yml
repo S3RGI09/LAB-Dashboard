@@ -6,20 +6,28 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version-file: go.mod
           cache: true
-      - name: Test Go packages
-        run: go test ./...
-      - name: Build Go server
-        run: mkdir -p bin && go build -v -o bin/lab-server ./server
-      - name: Build Linux C agent
-        run: gcc -Wall -Wextra -O2 -o /tmp/lab-agent agent/agent.c
+      - name: Check formatting
+        run: test -z "$(gofmt -l server)"
+      - name: Vet
+        run: go vet ./...
+      - name: Test, including the real C agent with sanitizers
+        run: go test -race ./...
+      - name: Analyze the agent
+        run: gcc -std=gnu11 -Wall -Wextra -Wshadow -Werror -O2 -fanalyzer -o /dev/null agent/agent.c
+      - name: Lint shell and JavaScript
+        run: shellcheck -S warning lab.sh && node --check server/web/app.js
+      - name: Build with the launcher
+        run: ./lab.sh build

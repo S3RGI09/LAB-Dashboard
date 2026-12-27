@@ -1,7 +1,13 @@
-# Local launcher state and credentials
+# Local state and credentials
 .lab-secret
 .lab-runtime/
+lab.env
+*.db
+*.db-shm
+*.db-wal
+*.db.v0-backup
+
+# Build output
 bin/
-lab-control-center.db
-lab-control-center.db-shm
-lab-control-center.db-wal
+/lab-server
+/lab-agent
