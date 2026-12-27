@@ -1,5 +1,10 @@
 # LAB Control Center
 
+[![CI](https://github.com/S3RGI09/LAB-Dashboard/actions/workflows/build.yml/badge.svg)](https://github.com/S3RGI09/LAB-Dashboard/actions/workflows/build.yml)
+![Go](https://img.shields.io/badge/Go-1.23%2B-00ADD8?logo=go&logoColor=white)
+![C](https://img.shields.io/badge/C-Agent-00599C?logo=c&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
+
 Know what is happening on your home or lab network, and get told when something breaks.
 
 A single Go server collects telemetry from a small C agent on each Linux machine, checks devices that cannot run an agent (router, printer, NAS, websites), and sends alerts to your phone. It has no cloud account and no runtime dependencies, and everything stays in one SQLite file.
@@ -111,3 +116,13 @@ go test -race ./...   # includes the real C agent built with sanitizers
 ```
 
 `server/protocol.go` documents the wire protocol. The dashboard in `server/web` is plain HTML, CSS and JavaScript embedded in the server binary, with no build step.
+
+## Project resources
+
+- [Changelog](CHANGELOG.md)
+- [Contributing guidelines](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+
+## License
+
+This repository currently has no explicit license file. Until a license is added, do not assume that the code may be reused, modified or redistributed.
